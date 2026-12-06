@@ -6,6 +6,9 @@ img {
 }
 /* play button for previewable assets */
 .audio_play {
+	background: none;
+	border: none;
+	padding: 0;
 	transition: 0.2s var(--button-anim);
 	cursor: pointer;
 	position: absolute;
@@ -27,7 +30,9 @@ img {
 	border-radius: 4px;
 	transition: none;
 }
-.audio_play:hover .play_icon {
+.audio_play:hover .play_icon,
+.audio_play:focus-visible .play_icon,
+.audio_play.is_playing .play_icon {
 	display: block;
 }
 </style>
@@ -56,23 +61,48 @@ function containerClicked() {
 		audio.value.currentTime = 0;
 	}
 }
+
+/**
+ * these are the user's own uploads, so the picture can't be described ahead
+ * of time; say what it is and what it's called instead
+ */
+function altText(): string {
+	if (props.asset.subtype == "video") {
+		return `Video thumbnail of ${props.asset.title}`;
+	}
+	if (props.asset.type == "bg") {
+		return `Background picture: ${props.asset.title}`;
+	}
+	return `Prop picture: ${props.asset.title}`;
+}
 </script>
 
 <template>
 	<div @click="containerClicked">
-		<div v-if="playable && asset.type == 'sound'" class="audio_play">
-			<div v-if="playing" class="play_icon"><i class="ico pause"></i></div>
-			<div v-else class="play_icon"><i class="ico play"></i></div>
-		</div> 
-		<img v-if="asset.id.endsWith('swf')" src="/img/importer/flash.svg"/>
+		<!-- sound preview, a real button so it works from the keyboard -->
+		<button
+			v-if="playable && asset.type == 'sound'"
+			type="button"
+			class="audio_play"
+			:class="{ is_playing: playing }"
+			:aria-label="playing ? `Stop ${asset.title}` : `Play ${asset.title}`"
+			@click.stop="containerClicked">
+			<span v-if="playing" class="play_icon"><i aria-hidden="true" class="ico pause"></i></span>
+			<span v-else class="play_icon"><i aria-hidden="true" class="ico play"></i></span>
+		</button>
+		<img v-if="asset.id.endsWith('swf')" src="/img/importer/flash.svg" alt="Flash file icon, the Flash f logo"/>
 
-		<img v-else-if="asset.type == 'sound'" src="/img/importer/sound.svg"/>
+		<img v-else-if="asset.type == 'sound'" src="/img/importer/sound.svg" alt="Sound file icon, a music note"/>
 
 		<img v-else-if="asset.subtype == 'video'"
-			:src="`${apiServer}/assets/${asset.id.slice(0, -4)}.png`"/>
+			:src="`${apiServer}/assets/${asset.id.slice(0, -4)}.png`"
+			loading="lazy"
+			:alt="altText()"/>
 
 		<img v-else-if="asset.type == 'bg' || asset.type == 'prop'"
-			:src="`${apiServer}/assets/${asset.id}`"/>
+			:src="`${apiServer}/assets/${asset.id}`"
+			loading="lazy"
+			:alt="altText()"/>
 
 		<audio
 			v-if="asset.type == 'sound'"

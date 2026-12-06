@@ -45,7 +45,8 @@ export default class MovieModel {
 			}
 
 			fs.unlinkSync(join(this.folder, id + ".xml"));
-			fs.unlinkSync(join(this.folder, id + ".png"));
+			// (a video may have no thumbnail)
+			fs.rmSync(join(this.folder, id + ".png"), { force: true });
 			res();
 		});
 	}
@@ -55,7 +56,17 @@ export default class MovieModel {
 	 * @param id movie id
 	 * @returns zip file containing the movie
 	 */
+	/**
+	 * temporary copies of videos made by the mp4 exporter, by id. they only
+	 * live in memory while exporting and never show up in the video list
+	 */
+	static exportCopies = new Map<string, Buffer>();
+
 	static async packMovie(id:string): Promise<Buffer> {
+		const copy = this.exportCopies.get(id);
+		if (copy) {
+			return await Parse.pack(copy);
+		}
 		if (!this.exists(id)) {
 			throw "404";
 		} 

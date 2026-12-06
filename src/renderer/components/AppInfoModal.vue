@@ -8,10 +8,13 @@
 	width: 150px;
 	height: 150px;
 }
-.app_info_popup .about h1 {
+.app_info_popup .about h3.app_name {
+	font-size: 2em;
 	margin: 0 0 4px;
 }
-.app_info_popup .about h3 {
+.app_info_popup .about p.app_version {
+	font-size: 1.17em;
+	font-weight: bold;
 	margin: 0 0 8px;
 }
 .app_info_popup .about p {
@@ -62,19 +65,19 @@ onUnmounted(() => {
 			<template #large-heading>About Wrapper</template>
 
 			<div class="about">
-				<img src="/img/logo_icon.svg"/>
+				<img src="/img/logo_icon.svg" alt="Wrapper: Offline logo, two wrapped candies, one pink and one blue"/>
 				<div>
-					<h1>Wrapper: Offline</h1>
-					<h3>Version {{ wrapperVer }}</h3>
+					<h3 class="app_name">Wrapper: Offline</h3>
+					<p class="app_version">Version {{ wrapperVer }}</p>
 
 					<p>All original code written for Wrapper: Offline is<br/>
 						distributed under the MIT license.</p>
 					
 					<div class="links">
 						<a href="javascript:window.appWindow.openDiscord();">Discord</a>
-						&bull;
+						<span aria-hidden="true">&bull;</span>
 						<a href="javascript:window.appWindow.openFAQ();">FAQ</a>
-						&bull;
+						<span aria-hidden="true">&bull;</span>
 						<a href="javascript:window.appWindow.openGitHub();">GitHub</a>
 						<br/>
 						<a href="javascript:window.appWindow.openDataFolder();">Open data folder</a>

@@ -1,9 +1,19 @@
 .list_row_options .option {
+	background: none;
+	border: none;
 	color: hsl(218deg 14% 36%);
+	cursor: pointer;
+	font: inherit;
 	opacity: 0.8;
 	margin-left: 8px;
+	padding: 0;
 }
-.list_row_options .option:hover {
+.list_row_options .option_text {
+	font-size: 12px;
+	font-weight: bold;
+}
+.list_row_options .option:hover,
+.list_row_options .option:focus-visible {
 	opacity: 1;
 }
 

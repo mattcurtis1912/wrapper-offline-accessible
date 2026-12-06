@@ -1,6 +1,9 @@
 import { createMemoryHistory, createRouter } from "vue-router";
 import type { RouteRecordRaw } from "vue-router";
+import { focusMainHeading } from "./utils/a11y";
 
+const AccessibleCharacterView = () => import("./routes/AccessibleCharacterView.vue");
+const AccessibleEditorView = () => import("./routes/AccessibleEditorView.vue");
 const DefaultLayout = () => import("./DefaultLayout.vue");
 const Error404View = () => import("./routes/Error404View.vue");
 const PlayerView = () => import("./routes/PlayerView.vue");
@@ -27,6 +30,14 @@ const routes:RouteRecordRaw[] = [
 		},
 	},
 	{
+		// the screen reader friendly character creator
+		path: "/characters/accessible/:ccThemeId?",
+		component: AccessibleCharacterView,
+		meta: {
+			title: "Accessible Character Creator"
+		},
+	},
+	{
 		path: "/characters/:themeId?",
 		component: DefaultLayout,
 		children: [
@@ -38,6 +49,14 @@ const routes:RouteRecordRaw[] = [
 		],
 		meta: {
 			title: "Characters"
+		},
+	},
+	{
+		// the screen reader friendly editor. no id = new video
+		path: "/movies/accessible/:movieId?",
+		component: AccessibleEditorView,
+		meta: {
+			title: "Accessible Video Editor"
 		},
 	},
 	{
@@ -112,6 +131,23 @@ router.beforeEach((to) => {
 	} else {
 		document.title = titleBase;
 	}
+});
+/*
+the app is a single page, so screen readers aren't told when the "page"
+changes. after each navigation, move focus to the new page's heading so it
+gets read out, the same way a full page load would.
+*/
+let firstNavigation = true;
+router.afterEach((to, from) => {
+	if (firstNavigation) {
+		firstNavigation = false;
+		return;
+	}
+	if (to.path == from.path) {
+		return;
+	}
+	// wait for the new route's components to render
+	setTimeout(focusMainHeading, 150);
 });
 
 export default router;

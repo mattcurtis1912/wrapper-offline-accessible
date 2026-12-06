@@ -72,20 +72,8 @@ function saveButton_click() {
 	emit("saveVideo");
 }
 
-/**
- * called on keypress, checks for escape
- * emits close event
- * @param e keyboard event
- */
-function escPress(e:KeyboardEvent) {
-	if (e.key != "Escape") {
-		return;
-	}
-	emit("userClose");
-}
-
+// escape is handled by the popup, which calls exitButton_click
 onMounted(() => {
-	document.addEventListener("keydown", escPress);
 	//@ts-ignore
 	window.retrievePreviewPlayerData = function () {
 		const movieXml = globalXml.slice();
@@ -94,7 +82,6 @@ onMounted(() => {
 	}
 });
 onUnmounted(() => {
-	document.removeEventListener("keydown", escPress);
 	//@ts-ignore
 	delete window.retrievePreviewPlayerData;
 });
@@ -105,11 +92,19 @@ defineExpose({ displayPlayer });
 
 <template>
 	<div class="preview_modal">
-		<Popup class="preview_popup_container" :show="show">
+		<Popup class="preview_popup_container" :show="show" @close="exitButton_click">
 			<template #small-heading>Editing a video</template>
 			<template #large-heading>Video preview</template>
 	
-			<object v-if="showObject" id="player_object" :src="swfUrl" type="application/x-shockwave-flash" width="640" height="360">
+			<object
+				v-if="showObject"
+				id="player_object"
+				:src="swfUrl"
+				type="application/x-shockwave-flash"
+				title="Video preview (Flash)"
+				aria-label="Video preview (Flash)"
+				width="640"
+				height="360">
 				<param v-for="[name, param] of Object.entries(params)" :name="name" :value="toAttrString(param)"/>
 			</object>
 	

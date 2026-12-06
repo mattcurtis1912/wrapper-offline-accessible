@@ -187,6 +187,8 @@ defineExpose({
 		id="cc_object"
 		:src="swfUrl"
 		type="application/x-shockwave-flash"
+		:title="swfUrl.endsWith('cc.swf') ? 'Character creator (Flash)' : 'Character browser (Flash)'"
+		:aria-label="swfUrl.endsWith('cc.swf') ? 'Character creator (Flash)' : 'Character browser (Flash)'"
 		width="980"
 		height="600"
 		ref="cc-object"

@@ -4,6 +4,7 @@ import { join } from "path";
 import asset from "./asset";
 import char from "./char";
 import handler from "serve-handler";
+import accessible from "./accessible";
 import movie from "./movie";
 import settings from "./settings";
 import theme from "./theme";
@@ -13,6 +14,7 @@ import waveform from "./waveform";
 
 const IS_DEV = app.commandLine.getSwitchValue("dev").length > 0;
 const group = new httpz.Group();
+group.add(accessible);
 group.add(asset);
 group.add(char);
 group.add(movie);

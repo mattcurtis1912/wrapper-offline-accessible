@@ -31,8 +31,12 @@ importer header
 	width: 150px;
 }
 #importer #import_head .close_button {
+	background: none;
+	border: none;
 	color: #fff;
 	cursor: pointer;
+	font-size: 1.17em;
+	font-weight: bold;
 	margin: 4px;
 }
 #importer #import_head .close_button:hover {
@@ -77,9 +81,6 @@ initial message
 .file_type_help ul summary:hover {
 	opacity: 0.8;
 }
-.file_type_help ul summary:focus {
-	outline: none;
-}
 
 @keyframes importer-slide {
 	0% {
@@ -104,7 +105,8 @@ import type { AssetStatus } from "./ImporterFile.vue";
 import Button from "../../controls/Button.vue";
 import { filesize } from "filesize";
 import ImporterFile from "./ImporterFile.vue";
-import { ref, toValue, useTemplateRef } from "vue";
+import { announce } from "../../../utils/a11y";
+import { nextTick, ref, toValue, useTemplateRef } from "vue";
 
 /* list of all file extensions supported by the file upload api */
 const supportedTypes = [
@@ -133,6 +135,8 @@ const supportedTypes = [
 ];
 /* object passed to an ImporterFile element */
 export type PendingFile = {
+	/** stable id so vue keeps each file's state while the queue changes */
+	key: number,
 	name: string,
 	ext: (typeof supportedTypes)[number],
 	file: File,
@@ -146,9 +150,19 @@ const emit = defineEmits<{
 	uploadSuccess: [string, string, Record<string, string>],
 }>();
 const fileInput = useTemplateRef("importer-files");
+const selectBtn = useTemplateRef<{ $el:HTMLElement }>("select-btn");
 /** maximum file size in bytes */
 const maxsize = 0;
 const pendingFiles = ref<PendingFile[]>([]);
+let nextFileKey = 0;
+
+/**
+ * moves keyboard focus into the importer, used when it opens
+ */
+function focus() {
+	nextTick(() => selectBtn.value?.$el.focus());
+}
+defineExpose({ focus });
 
 /**
  * called when a file has been selected
@@ -189,7 +203,7 @@ function filePasted(e:ClipboardEvent) {
  * @param msg error message
  */
 function displayError(msg:string) {
-
+	announce(msg, true);
 }
 
 /**
@@ -209,11 +223,13 @@ function addFile(file:File) {
 	}
 
 	pendingFiles.value.unshift({
+		key: nextFileKey++,
 		name: file.name,
 		ext,
 		file,
 		size: filesize(file.size, { standard:"jedec" }),
 	});
+	announce(`${file.name} added. Choose what to import it as.`);
 }
 
 /**
@@ -223,6 +239,8 @@ function addFile(file:File) {
  */
 function cancelClicked(index:number) {
 	pendingFiles.value.splice(index, 1);
+	// the button that was pressed is gone, keep focus in the importer
+	nextTick(() => selectBtn.value?.$el.focus());
 }
 
 /* pass events to studio */
@@ -243,14 +261,18 @@ function onUploadSuccess(
 </script>
 
 <template>
-	<nav
+	<aside
 		id="importer"
+		aria-labelledby="importer_heading"
 		@dragover.prevent.stop=""
 		@drop.prevent.stop="fileDropped"
 		@paste="filePasted">
+		<h2 id="importer_heading" class="sr-only">Asset importer</h2>
 		<div id="import_head">
-			<Button primary @click="fileInput.click()">Select files</Button>
-			<h3 class="close_button" @click="$emit('exitClicked')">✖</h3>
+			<Button primary ref="select-btn" @click="fileInput.click()">Select files</Button>
+			<button type="button" class="close_button" aria-label="Close importer" title="Close importer" @click="$emit('exitClicked')">
+				<span aria-hidden="true">✖</span>
+			</button>
 			<form>
 				<input
 					type="file"
@@ -258,16 +280,18 @@ function onUploadSuccess(
 					title="Upload Files"
 					:accept="supportedTypes.map(v => '.' + v).join(',')"
 					multiple
+					aria-hidden="true"
+					tabindex="-1"
 					@input="filesAdded"
 					ref="importer-files"
 					style="display:none"/>
 			</form>
 		</div>
-		<div class="importer_queue">
-			<!-- v-bind, force vue to not reuse elements on array changes -->
+		<div class="importer_queue" role="list" aria-label="Files to import">
+			<!-- each file has a stable key so its state survives queue changes -->
 			<ImporterFile
 				v-for="file in pendingFiles"
-				v-bind:key="file.name + +(new Date()).toString()"
+				:key="file.key"
 				:file="file" 
 				@add-to-scene="onAddToScene"
 				@cancel-clicked="cancelClicked(pendingFiles.indexOf(file))"
@@ -276,7 +300,7 @@ function onUploadSuccess(
 		</div>
 		<div class="file_type_help" v-show="pendingFiles.length < 1">
 			<div class="instructions">
-				<img class="import_icon" src="/img/importer/import.svg"/>
+				<img class="import_icon" src="/img/importer/import.svg" alt="Upload icon, a cloud with an arrow pointing up"/>
 				<h3>Select or drop a file to upload</h3>
 			</div>
 			<h4>Supported file types:</h4>
@@ -322,5 +346,5 @@ function onUploadSuccess(
 				</li>
 			</ul>
 		</div>
-	</nav>
+	</aside>
 </template>

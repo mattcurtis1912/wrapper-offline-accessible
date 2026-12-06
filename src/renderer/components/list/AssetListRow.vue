@@ -92,38 +92,50 @@ function assetInfo(field:FieldIdOf<T>): string {
 			);
 			return locale.asset.flat_type_map[flatType];
 		}
-		default: return props.entry[field].toString();
+		default: return (props.entry[field] ?? "").toString();
 	}
 }
 </script>
 
+<style src="./options/list_row_options.css"></style>
+
 <template>
 	<tr
 		:key="key"
+		role="row"
 		:class="{ checked }"
 		@dblclick="entryElem_dblClick"
 		@click.ctrl.exact="entryElem_ctrlClick"
 		@click.shift.exact="entryElem_shiftClick"
 		@click.exact="entryElem_click">
-		<!-- :class="{
-			movie: true,
-			sel: (selection['movie'] || []).includes(movie.id)
-		}"
-		draggable="true"
-		@mousedown.exact="clearSelection(); select('movie', movie.id)"
-		@mousedown.ctrl="select('movie', movie.id)"
-		@dragstart="onMovieDrag($event, movie.id)"> -->
-		<td class="hidden">
-			<input ref="select-box" type="checkbox" @input="entryElem_ctrlClick" @click.stop :checked="checked"/>
+		<td class="hidden" role="cell">
+			<input
+				ref="select-box"
+				type="checkbox"
+				:aria-label="`Select ${entry.title}`"
+				:checked="checked"
+				@change="entryElem_ctrlClick"
+				@click.stop/>
 		</td>
-		<td v-for="columnId in columns" :class="{ title:columnId=='title' }">
+		<td v-for="columnId in columns" role="cell" :class="{ title:columnId=='title' }">
 			<!-- thumbnail block for title column -->
 			<template v-if="columnId == 'title'" class="title">
 				<AssetImage :asset="entry"/>
 			</template>
 			<span>{{ assetInfo(columnId) }}</span>
 		</td>
-		<td class="hidden">
+		<td class="actions hidden" role="cell" @click.stop>
+			<!-- double clicking a row opens the details, this is the keyboard way -->
+			<div class="list_row_options">
+				<button
+					type="button"
+					class="option"
+					title="Details"
+					:aria-label="`Details for ${entry.title}`"
+					@click="entryElem_dblClick">
+					<i aria-hidden="true" class="ico interr"></i>
+				</button>
+			</div>
 			<AssetEntryOptions :entry="entry"/>
 		</td>
 		<Teleport to="body">

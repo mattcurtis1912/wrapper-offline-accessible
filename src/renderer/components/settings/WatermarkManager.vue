@@ -21,8 +21,25 @@
 }
 
 .wm_manager .upload_button {
+	color: inherit;
+	cursor: pointer;
+	font: inherit;
 	display: inline-flex;
 	justify-content: center;
+	vertical-align: top;
+}
+.wm_manager .watermark {
+	vertical-align: top;
+}
+/* the whole tile is the select button */
+.wm_manager .watermark .wm_select {
+	background: none;
+	border: none;
+	cursor: pointer;
+	display: block;
+	padding: 0;
+	width: 100%;
+	height: 100%;
 }
 .wm_manager .upload_button small {
 	font-size: 14px;
@@ -36,10 +53,15 @@
 	width: 100%;
 	height: 100%;
 }
-.wm_manager .watermark .actions {
-	display: none;
+.wm_manager .watermark {
 	position: relative;
+}
+/* see-through rather than display:none, so screen readers can still find them */
+.wm_manager .watermark .actions {
+	opacity: 0;
+	position: absolute;
 	top: 4px;
+	left: 0;
 	height: 0;
 }
 .wm_manager .watermark .actions .ico.btn {
@@ -52,8 +74,10 @@
 	border-color: hsl(338deg 55% 77%);
 	cursor: pointer;
 }
-.wm_manager .watermark:hover .actions {
-	display: block;
+/* show the replace/delete buttons on hover and when tabbing through */
+.wm_manager .watermark:hover .actions,
+.wm_manager .watermark:focus-within .actions {
+	opacity: 1;
 }
 
 .wm_manager .upload_button.checked,
@@ -100,8 +124,11 @@ html.dark .wm_manager .watermark.checked::after {
 <script setup lang="ts">
 import { apiServer } from "../../utils/AppInit";
 import Button from "../controls/Button.vue";
-import { onMounted, ref, useTemplateRef } from "vue";
+import { announce, uniqueId } from "../../utils/a11y";
+import { nextTick, onMounted, ref, useTemplateRef } from "vue";
 import useAppSettings from "../../composables/useAppSettings";
+
+const helpId = uniqueId("wm_help");
 
 type Watermark = {
 	id: string,
@@ -158,16 +185,21 @@ async function wmInput_input(replaceMode?:boolean) {
 	wmReplaceInput.value.value = "";
 	pendingReplaceId.value = null;
 	if (!res.ok) {
+		announce("Could not upload the watermark", true);
 		return;
 	}
 	const json = await res.json();
 	if (replaceMode) {
 		const wmImage:HTMLImageElement = container.value.querySelector(`[src*="${id}"]`);
-		await fetch(wmImage.src);
-		wmImage.src = wmImage.src;
+		if (wmImage) {
+			await fetch(wmImage.src);
+			wmImage.src = wmImage.src;
+		}
+		announce("Watermark replaced");
 		return;
 	}
 	watermarks.value.unshift(json);
+	announce("Watermark uploaded");
 }
 
 /**
@@ -188,6 +220,9 @@ async function wm_click(id:string) {
 	});
 	if (res.ok) {
 		defaultWm.value = id;
+		announce(id ? "Default watermark set" : "No default watermark");
+	} else {
+		announce("Could not change the default watermark", true);
 	}
 }
 
@@ -205,7 +240,7 @@ async function wmReplace_click(id:string) {
  * @param id wm id
  */
 async function wmDelete_click(id:string) {
-	if (!confirm("ya sure")) {
+	if (!confirm("Are you sure you want to delete this watermark? It cannot be recovered.")) {
 		return;
 	}
 	const body = new FormData();
@@ -218,6 +253,11 @@ async function wmDelete_click(id:string) {
 	if (res.ok) {
 		const index = watermarks.value.findIndex(w => w.id == id);
 		watermarks.value.splice(index, 1);
+		announce("Watermark deleted");
+		// the delete button is gone, move focus to the upload button
+		nextTick(() => container.value?.querySelector<HTMLElement>(".upload_button")?.focus());
+	} else {
+		announce("Could not delete the watermark", true);
 	}
 }
 
@@ -229,40 +269,51 @@ onMounted(loadWatermarks);
 		<div class="app_setting">
 			<div>
 				<h3>Manage watermarks</h3>
-				<p>Upload, delete or set a default watermark</p>
+				<p :id="helpId">Upload, delete or set a default watermark.
+					Press a watermark to make it the default; press it again to go back to no watermark.</p>
 			</div>
 		</div>
-		<div class="watermark_container" ref="wm-container">
-			<div class="upload_button" @click="wmInput.click">
-				<img src="/img/importer/import.svg" alt="Upload"/>
-				<small>Upload</small>
+		<div class="watermark_container" ref="wm-container" role="group" :aria-describedby="helpId" aria-label="Watermarks">
+			<button type="button" class="upload_button" @click="wmInput.click()">
+				<img src="/img/importer/import.svg" alt="Upload icon, a cloud with an arrow pointing up"/>
+				<small>Upload watermark</small>
+			</button>
+			<div class="watermark" :class="{ checked: defaultWm == '0vTLbQy9hG7k' }">
+				<button
+					type="button"
+					class="wm_select"
+					:aria-pressed="defaultWm == '0vTLbQy9hG7k' ? 'true' : 'false'"
+					@click="wm_click('0vTLbQy9hG7k')">
+					<img class="thumbnail" src="/img/logo.svg" alt="Built-in watermark: the Wrapper: Offline logo, two wrapped candies, one pink and one blue, next to the words Wrapper Offline"/>
+				</button>
 			</div>
-			<div :class="{
-				watermark: true,
-				checked: defaultWm == '0vTLbQy9hG7k'
-			}" @click="wm_click('0vTLbQy9hG7k')">
-				<img class="thumbnail" src="/img/logo.svg"/>
-			</div>
-			<div v-for="wm in watermarks" :class="{
-				watermark: true,
-				checked: defaultWm == wm.id
-			}" @click="wm_click(wm.id)">
+			<div v-for="(wm, index) in watermarks" class="watermark" :class="{ checked: defaultWm == wm.id }">
+				<button
+					type="button"
+					class="wm_select"
+					:aria-pressed="defaultWm == wm.id ? 'true' : 'false'"
+					@click="wm_click(wm.id)">
+					<!-- uploaded watermarks are the user's own pictures, so they're named, not described -->
+					<img
+						class="thumbnail"
+						:alt="wm.thumbnail.endsWith('.swf') ?
+							`Watermark ${index + 1}, a Flash file, shown as the Flash f logo` :
+							`Watermark ${index + 1}, your uploaded picture`"
+						:src="wm.thumbnail.endsWith('.swf') ?
+							'/img/importer/flash.svg' :
+							wm.thumbnail"/>
+				</button>
 				<div class="actions">
-					<Button icon primary @click.stop="wmReplace_click(wm.id)" title="Replace">
-						<i class="ico arr_swap"></i>
+					<Button icon primary @click.stop="wmReplace_click(wm.id)" title="Replace" :aria-label="`Replace watermark ${index + 1}`">
+						<i aria-hidden="true" class="ico arr_swap"></i>
 					</Button>
-					<Button icon @click.stop="wmDelete_click(wm.id)" title="Delete">
-						<i class="ico trash"></i>
+					<Button icon @click.stop="wmDelete_click(wm.id)" title="Delete" :aria-label="`Delete watermark ${index + 1}`">
+						<i aria-hidden="true" class="ico trash"></i>
 					</Button>
 				</div>
-				<img
-					class="thumbnail"
-					:src="wm.thumbnail.endsWith('.swf') ?
-						'/img/importer/flash.svg' :
-						wm.thumbnail"/>
 			</div>
 		</div>
-		<input type="file" ref="wm-input" accept=".png" @input="wmInput_input()"/>
-		<input type="file" ref="wm-replace-input" accept=".png" @input="wmInput_input(true)"/>
+		<input type="file" ref="wm-input" accept=".png" aria-hidden="true" tabindex="-1" @input="wmInput_input()"/>
+		<input type="file" ref="wm-replace-input" accept=".png" aria-hidden="true" tabindex="-1" @input="wmInput_input(true)"/>
 	</div>
 </template>

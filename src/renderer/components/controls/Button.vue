@@ -5,8 +5,10 @@
 	border-radius: 4px;
 	border: none;
 	user-select: none;
+	font: inherit;
 	font-size: 14px;
 	font-weight: bold;
+	line-height: inherit;
 	text-decoration: none;
 	transition: opacity 0.2s var(--button-anim);
 	display: inline-block;
@@ -39,6 +41,11 @@
 </style>
 
 <script setup lang="ts">
+/*
+a real <button> so it can be reached with Tab and pressed with Enter/Space,
+and is announced as a button. extra attributes (aria-label, role,
+aria-selected...) fall through to the <button> element.
+*/
 const props = defineProps<{
 	primary?: boolean,
 	icon?: boolean
@@ -46,7 +53,7 @@ const props = defineProps<{
 </script>
 
 <template>
-	<div class="btn" :class="{ primary: props.primary, ico:props.icon }">
+	<button type="button" class="btn" :class="{ primary: props.primary, ico:props.icon }">
 		<slot></slot>
-	</div>
+	</button>
 </template>

@@ -5,6 +5,7 @@ table.list_tree tbody tr.movie td.title img {
 </style>
 
 <script setup lang="ts">
+import { announce } from "../utils/a11y";
 import { apiServer } from "../utils/AppInit";
 import type { FieldIdOf, ListFieldColumn, SelectedListSort } from "../interfaces/ListTypes";
 import ListTree from "../components/list/ListTree.vue";
@@ -87,12 +88,13 @@ function initList() {
  */
 function timestampToSeconds(time:string) {
 	const nums = time.split(":").map((v) => Number(v));
-	for (const index in nums) {
-		if (index == (nums.length - 1).toString()) {
+	for (let index = 0; index < nums.length; index++) {
+		if (index == nums.length - 1) {
 			return nums[index];
 		}
 		nums[index + 1] += nums[index] * 60;
 	}
+	return 0;
 }
 
 /**
@@ -110,9 +112,11 @@ function movieSortCb(movie1:Movie, movie2:Movie): number {
 		}
 		case "duration": {
 			// hehehehehe sex
+			// same direction as the other columns so the sort state
+			// announced to screen readers is always correct
 			const secs1 = timestampToSeconds(movie1.duration);
 			const secs2 = timestampToSeconds(movie2.duration);
-			return (secs2 - secs1) * mul;
+			return (secs1 - secs2) * mul;
 		}
 		case "date": {
 			const date1 = new Date(movie1.date);
@@ -179,7 +183,7 @@ function getMovieTree(filter:"movie"|"starter", folderId?:string) {
 
 			let parentFolderEntries: NavbarEntry[] | void;
 			if (filter == "movie") {
-				parentFolderEntries = responseJson.folder_path.map(v => ({
+				parentFolderEntries = (responseJson.folder_path ?? []).map(v => ({
 					path: "/movies/" + v.id,
 					title: v.title
 				}));
@@ -187,8 +191,8 @@ function getMovieTree(filter:"movie"|"starter", folderId?:string) {
 			res({
 				navbar_parent_folders: parentFolderEntries,
 				list_data: {
-					folders: responseJson.folders,
-					entries: responseJson.movies,
+					folders: responseJson.folders ?? [],
+					entries: responseJson.movies ?? [],
 				}
 			});
 		};
@@ -243,6 +247,11 @@ async function loadMovieList() {
 	setTimeout(() => {
 		isLoading.value = false;
 	}, 80);
+	const count = movieList.value.entries.length;
+	const noun = listPage == "movie" ? "video" : "starter";
+	announce(count == 0 ?
+		`No ${noun}s yet` :
+		`${count} ${noun}${count == 1 ? "" : "s"}`);
 }
 
 watch(() => pendingRefresh.value, routeUpdated);
@@ -273,6 +282,8 @@ initList();
 					load_state: isLoading
 				}"
 				ref="list-tree"
+				:label="route.name == 'starter_list' ? 'Starters' : 'Videos'"
+				:busy="isLoading"
 				:data="movieList"
 				:row-component="MovieListRow"
 				:row-options-component="MovieRowOptions"

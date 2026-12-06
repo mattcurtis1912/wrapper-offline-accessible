@@ -40,7 +40,8 @@ html.dark .tab_selector .tab_col {
 import SettingToggle from "./SettingToggle.vue";
 import Button from "../controls/Button.vue";
 import Popup from "../Popup.vue";
-import { onMounted, onUnmounted, ref } from "vue";
+import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
+import { uniqueId } from "../../utils/a11y";
 import WatermarkManager from "./WatermarkManager.vue";
 
 const emit = defineEmits<{
@@ -62,6 +63,8 @@ const tabs = [
 	}
 ];
 const selectedTab = ref(tabs[0].id);
+const tabIdPrefix = uniqueId("settings");
+const tabList = useTemplateRef<HTMLDivElement>("tab-list");
 
 /**
  * called on tab click
@@ -69,6 +72,37 @@ const selectedTab = ref(tabs[0].id);
  */
 function switchTab(id:string) {
 	selectedTab.value = id;
+}
+
+/**
+ * arrow keys move between tabs (WAI-ARIA tabs pattern, automatic activation)
+ */
+function tabList_keydown(e:KeyboardEvent) {
+	const index = tabs.findIndex((t) => t.id == selectedTab.value);
+	let next = index;
+	switch (e.key) {
+		case "ArrowDown":
+		case "ArrowRight":
+			next = (index + 1) % tabs.length;
+			break;
+		case "ArrowUp":
+		case "ArrowLeft":
+			next = (index - 1 + tabs.length) % tabs.length;
+			break;
+		case "Home":
+			next = 0;
+			break;
+		case "End":
+			next = tabs.length - 1;
+			break;
+		default:
+			return;
+	}
+	e.preventDefault();
+	switchTab(tabs[next].id);
+	nextTick(() => {
+		tabList.value?.querySelector<HTMLElement>(`#${tabIdPrefix}_tab_${tabs[next].id}`)?.focus();
+	});
 }
 
 /**
@@ -98,11 +132,30 @@ onUnmounted(() => {
 			<template #large-heading>App settings</template>
 	
 			<div class="tab_selector">
-				<div class="tab_col">
-					<Button v-for="tab in tabs" :primary="selectedTab == tab.id" @click="switchTab(tab.id)">
+				<div
+					class="tab_col"
+					ref="tab-list"
+					role="tablist"
+					aria-label="Settings categories"
+					aria-orientation="vertical"
+					@keydown="tabList_keydown">
+					<Button
+						v-for="tab in tabs"
+						:id="`${tabIdPrefix}_tab_${tab.id}`"
+						role="tab"
+						:aria-selected="selectedTab == tab.id ? 'true' : 'false'"
+						:aria-controls="`${tabIdPrefix}_panel`"
+						:tabindex="selectedTab == tab.id ? 0 : -1"
+						:primary="selectedTab == tab.id"
+						@click="switchTab(tab.id)">
 						{{ tab.name }}
 					</Button>
 				</div>
+				<div
+					:id="`${tabIdPrefix}_panel`"
+					class="tab_panel"
+					role="tabpanel"
+					:aria-labelledby="`${tabIdPrefix}_tab_${selectedTab}`">
 				<div v-if="selectedTab == 'behavior'" class="tab">
 					<SettingToggle id="onMovieDclick" :options="{
 						play: 'Open video player',
@@ -159,6 +212,7 @@ onUnmounted(() => {
 				</div>
 				<div v-if="selectedTab == 'watermarks'" class="tab">
 					<WatermarkManager/>
+				</div>
 				</div>
 			</div>
 			

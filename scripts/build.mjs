@@ -104,7 +104,7 @@ if (process.argv.includes("--dev")) {
 		await ctx.rebuild();
 		await ctx.dispose();
 	}
-	mkdirSync(join(import.meta.dirname, "../dist/scripts"));
+	mkdirSync(join(import.meta.dirname, "../dist/scripts"), { recursive: true }); // recursive: rebuilding must not fail on the existing folder
 	copyFileSync(
 		join(import.meta.dirname, "./fixModules.js"),
 		join(import.meta.dirname, "../dist/scripts/fixModules.js"),

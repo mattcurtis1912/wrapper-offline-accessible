@@ -92,35 +92,49 @@ function movieInfo(field:FieldIdOf<MovieEntry>): string {
 		case "date": {
 			const split = props.entry.date.split("T");
 			const date = split[0];
-			const time = split[1].substring(0, 8);
-			return `${date}, ${time}`;
+			const time = (split[1] || "").substring(0, 8);
+			return time ? `${date}, ${time}` : date;
 		}
-		default: return props.entry[field].toString();
+		default: return (props.entry[field] ?? "").toString();
 	}
+}
+
+/**
+ * returns the title without any markup, for labels
+ */
+function plainTitle(): string {
+	const div = document.createElement("div");
+	div.innerHTML = props.entry.title;
+	return div.textContent || "untitled video";
 }
 </script>
 
 <template>
 	<tr
+		role="row"
 		:class="{ checked, movie:true }"
 		@dblclick="entryElem_dblClick"
 		@click.ctrl.exact="entryElem_ctrlClick"
 		@click.shift.exact="entryElem_shiftClick"
 		@click.exact="entryElem_click">
-		<!-- 
-		draggable="true"
-		@dragstart="onMovieDrag($event, movie.id)"> -->
-		<td class="hidden">
-			<input ref="select-box" type="checkbox" @input="entryElem_ctrlClick" @click.stop :checked="checked"/>
+		<td class="hidden" role="cell">
+			<input
+				ref="select-box"
+				type="checkbox"
+				:aria-label="`Select ${plainTitle()}`"
+				:checked="checked"
+				@change="entryElem_ctrlClick"
+				@click.stop/>
 		</td>
-		<td v-for="columnId in columns" :class="{ title:columnId == 'title' }">
+		<td v-for="columnId in columns" role="cell" :class="{ title:columnId == 'title' }">
 			<img
 				v-if="columnId == 'title'"
 				:src="`${apiServer}/file/movie/thumb/${movieInfo('id')}`"
-				alt="thumbnail"/>
+				loading="lazy"
+				:alt="`Thumbnail of ${plainTitle()}`"/>
 			<span :title="movieInfo(columnId)" v-html="movieInfo(columnId)"></span>
 		</td>
-		<td class="actions hidden" @click.stop>
+		<td class="actions hidden" role="cell" @click.stop>
 			<MovieRowOptions :entry="entry" @entry-delete="deleteBtn_click"/>
 		</td>
 	</tr>

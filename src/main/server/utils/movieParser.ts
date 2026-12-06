@@ -78,6 +78,13 @@ function stream2Buffer(readStream:Readable): Promise<Buffer> {
 	});
 }
 
+/**
+ * a small magenta square the mp4 exporter puts in the edges of a temporary
+ * copy of a video, to see exactly when each scene starts (src/main/exporter.ts)
+ */
+export const EXPORT_MARKER_FILE = "common.a11yexportmarker.png";
+const EXPORT_MARKER_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAACXBIWXMAAAABAAAAAQBPJcTWAAAAFklEQVR4nGP4x/CXJMQwqmFUw/DVAACJiPsQXiaYYAAAAABJRU5ErkJggg==", "base64");
+
 export default {
 	/**
 	 * Parses a movie XML by adding files to a ZIP.
@@ -112,6 +119,10 @@ export default {
 
 			const filename = pieces.join(".");
 			let buffer:Buffer;
+			if (file == EXPORT_MARKER_FILE) {
+				fileUtil.addToZip(zip, filename, EXPORT_MARKER_PNG);
+				return true;
+			}
 
 			// retrieve the asset buffer and if applicable, the ugc info as well
 			try {

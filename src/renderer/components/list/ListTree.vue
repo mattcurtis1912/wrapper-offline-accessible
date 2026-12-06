@@ -41,13 +41,46 @@ select mode
 .list_tree_container.select_mode table.list_tree {
 	margin-top: 33px;
 }
+/* the headers are hidden visually while selecting, but screen readers still
+   need them to know which column is which */
 .list_tree_container.select_mode thead.list_head {
 	border: none;
-	visibility: hidden;
+	opacity: 0;
+	pointer-events: none;
 }
 .list_tree_container.select_mode thead.list_head .sort_option {
 	line-height: 0;
 	padding: 0 6px;
+}
+.list_tree_container.select_mode thead.list_head .sort_button {
+	overflow: hidden;
+	height: 0;
+}
+/* sort buttons fill their header cell */
+thead.list_head .sort_button {
+	background: none;
+	border: none;
+	color: inherit;
+	cursor: pointer;
+	font: inherit;
+	line-height: inherit;
+	text-align: left;
+	padding: 0;
+	width: calc(100% - 14px);
+}
+/* folder names open the folder */
+table.list_tree .folder_button {
+	background: none;
+	border: none;
+	color: inherit;
+	cursor: pointer;
+	font: inherit;
+	text-align: left;
+	padding: 0;
+}
+table.list_tree .empty_row td {
+	opacity: 0.8;
+	padding: 20px 31px;
 }
 .list_tree_container.select_mode .select_mode_options {
 	opacity: 1;
@@ -180,11 +213,15 @@ table.list_tree tbody tr.checked {
 	color: #fff;
 }
 table.list_tree tbody tr:hover td.hidden,
+table.list_tree tbody tr:focus-within td.hidden,
 table.list_tree tbody tr.checked td.hidden {
 	opacity: 1;
 }
 .multiselect table.list_tree tbody tr td.actions.hidden {
 	opacity: 0;
+}
+.multiselect table.list_tree tbody tr:focus-within td.actions.hidden {
+	opacity: 1;
 }
 
 /* tr.folder td.title .folder_icon {
@@ -395,7 +432,8 @@ import FolderIcon from "../icons/FolderIcon.vue";
 import GenericListRow from "./GenericListRow.vue";
 import GenericRowOptions from "./options/GenericRowOptions.vue";
 import locale from "../../locale/en_US";
-import { onMounted, onUnmounted, provide, ref, toValue, useTemplateRef, watch } from "vue";
+import { announce, focusMainHeading, isTypingTarget } from "../../utils/a11y";
+import { nextTick, onMounted, onUnmounted, provide, ref, toValue, useTemplateRef, watch } from "vue";
 import useListStore from "../../composables/useListStore";
 import { useRoute, useRouter } from "vue-router";
 
@@ -431,6 +469,10 @@ const props = defineProps<{
 	rowComponent: ListRow,
 	/** component to use for row options */
 	rowOptionsComponent: RowOptions,
+	/** name of the list, read by screen readers */
+	label?: string,
+	/** the list is loading */
+	busy?: boolean,
 }>();
 const modeRestriction = props?.restrictions?.mode ?? false;
 const route = useRoute();
@@ -474,9 +516,29 @@ function dataFilterFunc(v:Folder|ListEntry, shouldContain:string, resultArray:st
  * syncs the select all box state with the current selection
  */
 function syncSelectAllBox() {
+	if (!selectAllBox.value) {
+		return;
+	}
 	const allSelected = selection.value.entries.length ==
-		props.data.entries.length;
+		props.data.entries.length && props.data.entries.length > 0;
 	selectAllBox.value.checked = allSelected;
+}
+
+/**
+ * tells screen reader users how many items are selected
+ */
+function announceSelection() {
+	const count = selection.value.entries.length;
+	announce(count == 0 ? "Nothing selected" : `${count} selected`);
+}
+
+/**
+ * returns the display name of a column
+ * @param id column field id
+ */
+function columnName(id:FieldIdOf<ListEntry>): string {
+	const names = locale.list.column_name as Record<string, string>;
+	return names?.[id.toString()] ?? id.toString();
 }
 
 /**
@@ -495,6 +557,11 @@ function resetSelection() {
  */
 function sortOption_click(fieldId:string) {
 	emit("sortChange", fieldId);
+	// the parent updates selectedSort synchronously
+	nextTick(() => {
+		const direction = props.selectedSort.descending ? "ascending" : "descending";
+		announce(`Sorted by ${columnName(fieldId as FieldIdOf<ListEntry>)}, ${direction}`);
+	});
 }
 
 /**
@@ -528,6 +595,8 @@ function selectAll_click() {
 	} else {
 		selection.value.entries = props.data.entries.map(v => v.id);
 	}
+	nextTick(syncSelectAllBox);
+	announceSelection();
 }
 
 /**
@@ -550,8 +619,18 @@ function folder_click(folderId:string) {
 function entry_delete(ids:string[]) {
 	for (const id of ids) {
 		const index = props.data.entries.findIndex((v) => v.id == id);
-		props.data.entries.splice(index, 1);
+		if (index > -1) {
+			props.data.entries.splice(index, 1);
+		}
+		const selIndex = selection.value.entries.indexOf(id);
+		if (selIndex > -1) {
+			selection.value.entries.splice(selIndex, 1);
+		}
 	}
+	selection.value.anchor = 0;
+	syncSelectAllBox();
+	// the focused button was removed with its row, so put focus somewhere sensible
+	nextTick(focusMainHeading);
 }
 
 /**
@@ -583,6 +662,7 @@ function entry_ctrlClick(id:string) {
 		selection.value.anchor = selection.value.entries.length - 1;
 	}
 	syncSelectAllBox();
+	announceSelection();
 }
 
 /**
@@ -626,14 +706,20 @@ function entry_shiftClick(id:string) {
  * @param e keyboard event
  */
 function ctrlADown(e:KeyboardEvent) {
-	if (!e.ctrlKey || e.key != "a") {
+	if (!e.ctrlKey || e.key.toLowerCase() != "a") {
+		return;
+	}
+	// keep ctrl+a working normally in the search box and other text fields,
+	// and don't select list entries behind an open dialog
+	if (isTypingTarget(e) || document.getElementById("app")?.hasAttribute("aria-hidden")) {
 		return;
 	}
 	e.preventDefault();
 	e.stopPropagation();
-	selection.value.entries = listRows.value.map(e => e.id);
+	selection.value.entries = (listRows.value || []).map(e => e.id);
 	selection.value.anchor = 0;
 	syncSelectAllBox();
+	announceSelection();
 }
 
 provide(genericColumnIdKey<ListEntry>(), columnIds);
@@ -645,7 +731,26 @@ watch(() => search.value, (newSearch:string) => {
 	filteredEntryIds.folders = [];
 	props.data.entries.forEach((v) => dataFilterFunc(v, newSearch, filteredEntryIds.entries));
 	props.data.folders.forEach((v) => dataFilterFunc(v, newSearch, filteredEntryIds.folders));
+	announceSearchResults();
 });
+
+/**
+ * reads the number of search results once the user pauses typing
+ */
+let searchAnnounceTimer:number | undefined;
+function announceSearchResults() {
+	window.clearTimeout(searchAnnounceTimer);
+	searchAnnounceTimer = window.setTimeout(() => {
+		if (search.value.length == 0) {
+			announce("Search cleared, showing everything");
+			return;
+		}
+		const count = filteredEntryIds.entries.length + filteredEntryIds.folders.length;
+		announce(count == 0 ?
+			"No results" :
+			`${count} ${count == 1 ? "result" : "results"}`);
+	}, 600);
+}
 onMounted(() => {
 	document.addEventListener("keydown", ctrlADown);
 });
@@ -664,27 +769,42 @@ defineExpose({ resetSelection });
 		multiselect: selection.entries.length > 1,
 		select_mode: selection.entries.length > 0
 	}" @click.self="resetSelection">
-		<div class="select_mode_options">
+		<!--
+		the select all box is always reachable by keyboard, even though it's only
+		shown on screen once something is selected. the actions for the selected
+		items only exist while something is selected.
+		-->
+		<div class="select_mode_options" role="toolbar" :aria-label="`Selection, ${selection.entries.length} selected`">
 			<div class="side_padding">
 				<input
 					ref="select-all-box"
 					type="checkbox"
-					:value="selection.entries.length == data.entries.length && 
+					aria-label="Select all"
+					:checked="selection.entries.length == data.entries.length &&
 						data.entries.length > 0"
-					@input="selectAll_click"/>
+					@change="selectAll_click"/>
 			</div>
-			{{ selection.entries.length }} selected
-			<component
-				:is="rowOptionsComponent"
-				:entry="selection.entries"
-				@entry-delete="entry_delete"/>
+			<template v-if="selection.entries.length > 0">
+				<span aria-hidden="true">{{ selection.entries.length }} selected</span>
+				<component
+					:is="rowOptionsComponent"
+					:entry="selection.entries"
+					@entry-delete="entry_delete"/>
+			</template>
 		</div>
-		<table class="list_tree">
-			<thead class="list_head">
-				<tr>
-					<th class="space side_padding"></th>
+		<table class="list_tree" role="table" :aria-busy="busy ? 'true' : 'false'">
+			<caption v-if="label" class="sr-only">{{ label }}</caption>
+			<thead class="list_head" role="rowgroup">
+				<tr role="row">
+					<th class="space side_padding" role="columnheader">
+						<span class="sr-only">Selected</span>
+					</th>
 					<th
-						v-for="field in columns" 
+						v-for="field in columns"
+						role="columnheader"
+						:aria-sort="selectedSort.id == field.id ?
+							(selectedSort.descending ? 'ascending' : 'descending') :
+							undefined"
 						:class="{
 							active: selectedSort.id == field.id,
 							desc: selectedSort.descending,
@@ -694,32 +814,44 @@ defineExpose({ resetSelection });
 							width: mode() == 'list' ? field.width.value + 'px' : '150px'
 						}"
 						@click.self="sortOption_click(field.id.toString())">
-						{{ locale.list.column_name?.[field.id.toString()] ?? field.id }}
+						<button
+							type="button"
+							class="sort_button"
+							:aria-label="selectedSort.id == field.id ?
+								`${columnName(field.id)}, sorted ${selectedSort.descending ? 'ascending' : 'descending'}` :
+								`${columnName(field.id)}, sort by this column`"
+							@click="sortOption_click(field.id.toString())">
+							{{ columnName(field.id) }}
+						</button>
 						<div v-if="mode() == 'list'"
 							class="dragger"
+							aria-hidden="true"
 							:style="{marginLeft: field.width.value - 11 + 'px'}"
 							@mousedown.stop.prevent="(e) => dragger_down(field.id, e)"></div>
 					</th>
-					<th class="space"></th>
+					<th class="space" role="columnheader">
+						<span class="sr-only">Actions</span>
+					</th>
 				</tr>
 			</thead>
-			<tbody>
+			<tbody role="rowgroup">
 				<template v-for="folder in data.folders">
 					<tr
 						v-if="search.value.length > 0 ? filteredEntryIds.folders.includes(folder.id) : true"
+						role="row"
 						class="entry folder"
 						@click="folder_click(folder.id)">
-						<td></td>
+						<td role="cell"></td>
 						<template v-for="columnId in columnIds">
-							<td v-if="columnId == 'title'" class="title">
+							<td v-if="columnId == 'title'" class="title" role="cell">
 								<FolderIcon :color="folder.color"/>
-								<span>
-									{{ folder.title }}
-								</span>
+								<button type="button" class="folder_button" @click.stop="folder_click(folder.id)">
+									<span class="sr-only">Folder: </span>{{ folder.title }}
+								</button>
 							</td>
-							<td v-else></td>
+							<td v-else role="cell"></td>
 						</template>
-						<td></td>
+						<td role="cell"></td>
 					</tr>
 				</template>
 				<!-- list entries -->
@@ -736,6 +868,10 @@ defineExpose({ resetSelection });
 						@entry-dbl-click="entry_dblClick()"
 						@entry-shift-click="entry_shiftClick(entry.id)"/>
 				</template>
+				<!-- the starter list comes back without a folders array, so guard both -->
+				<tr v-if="!busy && (data.entries?.length ?? 0) == 0 && (data.folders?.length ?? 0) == 0" role="row" class="empty_row">
+					<td role="cell" :colspan="columns.length + 2">Nothing here yet.</td>
+				</tr>
 			</tbody>
 		</table>
 	</div>

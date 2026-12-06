@@ -16,6 +16,9 @@ header>div {
 }
 /* navigation buttons */
 header .nav_btn {
+	background: none;
+	font: inherit;
+	display: inline-block;
 	border: 1px solid #0000;
 	color: hsl(211 4% 32% / 1);
 	border-radius: 5px;
@@ -39,9 +42,16 @@ header .nav_btn:hover {
 address
 **/
 header .link_container {
+	display: flex;
+	align-items: center;
 	margin-left: 2px;
 	overflow: hidden;
 	white-space: nowrap;
+}
+header .link_container h1.final_link {
+	font-size: inherit;
+	line-height: inherit;
+	margin: 0;
 }
 header .link_container .link {
 	color: #454257;
@@ -90,7 +100,6 @@ header .search_box {
 header .search_box:focus {
 	background: hsl(255 13% 91% / 1);
 	border-color: #5589d8;
-	outline: none;
 }
 
 /**
@@ -124,6 +133,7 @@ html.dark header .search_box:focus {
 </style>
 
 <script setup lang="ts">
+import { announce, uniqueId } from "../utils/a11y";
 import Dropdown from "./controls/Dropdown.vue";
 import DropdownItem from "./controls/DropdownItem.vue";
 import { useRouter } from "vue-router";
@@ -138,7 +148,7 @@ const emit = defineEmits<{
 	downloadClick: [],
 	newFolderClick: []
 }>();
-defineProps<{
+const props = defineProps<{
 	/** display a number at the end of a final link */
 	count?: number,
 	/** address entries */
@@ -160,6 +170,27 @@ defineProps<{
 
 const router = useRouter();
 const { search, viewMode, zoomLevel } = useListStore();
+const zoomId = uniqueId("zoom");
+
+/*
+the search text is shared by every list, so a search typed on one page used
+to silently filter the next page while its search box looked empty.
+every page now starts with the search cleared.
+*/
+if (search.value.length > 0) {
+	search.set("");
+}
+
+/**
+ * the page heading as it should be read, eg. "Videos, 3 items"
+ */
+function headingSpoken(): string {
+	const title = props.entries[props.entries.length - 1]?.title ?? "";
+	if (typeof props.count != "number") {
+		return title;
+	}
+	return `${title}, ${props.count} ${props.count == 1 ? "item" : "items"}`;
+}
 
 function backButtonClick() {
 	router.back();
@@ -193,6 +224,7 @@ function newFolderClick() {
  */
 function changeView(newView:"grid"|"list") {
 	viewMode.set(newView);
+	announce(newView == "grid" ? "Grid view" : "List view");
 }
 
 /**
@@ -208,66 +240,75 @@ function zoomSliderMoved(e:InputEvent) {
 <template>
 	<header>
 		<div class="head_left">
-			<div class="nav_btn" @click="backButtonClick"><i class="ico left"></i></div>
-			<div class="nav_btn" @click="forwardButtonClick"><i class="ico right"></i></div>
-			<div class="link_container">
+			<button type="button" class="nav_btn" aria-label="Back" title="Back" @click="backButtonClick">
+				<i aria-hidden="true" class="ico left"></i>
+			</button>
+			<button type="button" class="nav_btn" aria-label="Forward" title="Forward" @click="forwardButtonClick">
+				<i aria-hidden="true" class="ico right"></i>
+			</button>
+			<nav class="link_container" aria-label="Breadcrumb">
 				<RouterLink v-for="parent in entries.slice(0, -1)" :to="parent.path" class="link parent_link">
 					{{ parent.title }}
-					<div class="caret"><i class="ico right"></i></div>
+					<span class="caret" aria-hidden="true"><i class="ico right"></i></span>
 				</RouterLink>
-				<span v-if="entries.length > 0" class="link final_link">
-					{{ entries[entries.length - 1].title }}
-					<template v-if="count">
-						({{ count }})
-					</template>
-				</span>
-			</div>
+				<!-- the current page's name doubles as the page's main heading -->
+				<!--
+				what's shown and what's read are separate pieces, because chromium
+				adds a space before screen-reader-only text ("Videos , 3 items")
+				-->
+				<h1 v-if="entries.length > 0" class="link final_link" tabindex="-1" aria-current="page">
+					<span aria-hidden="true">{{ entries[entries.length - 1].title }}<template v-if="typeof count == 'number'"> ({{ count }})</template></span>
+					<span class="sr-only">{{ headingSpoken() }}</span>
+				</h1>
+			</nav>
 		</div>
-		<div class="head_right">
+		<div class="head_right" role="toolbar" aria-label="List options">
 			<!-- download button -->
-			<div v-if="supported?.download"
+			<button v-if="supported?.download"
+				type="button"
 				class="nav_btn"
 				title="Download"
+				aria-label="Download"
 				@click="downloadButton_click">
-				<i class="ico download"></i>
-			</div>
-			<!-- new folder button -->
-			<!-- <div v-if="supported?.newFolder"
-				class="nav_btn"
-				title="New folder"
-				@click="newFolderClick">
-				<i class="ico newfolder"></i>
-			</div> -->
+				<i aria-hidden="true" class="ico download"></i>
+			</button>
 			<!-- search box -->
 			<input v-if="supported?.search"
 				class="search_box"
-				type="text"
+				type="search"
 				placeholder="Search"
+				aria-label="Search this list"
+				:value="search.value"
 				@input="onSearchInput"/>
 			<!-- zoom slider -->
-			<Dropdown v-if="supported?.zoom" align="right">
+			<Dropdown v-if="supported?.zoom" align="right" :menu="false" label="Adjust zoom level">
 				<template #toggle>
-					<div class="nav_btn" title="Adjust zoom level">
-						<i class="ico magnify"></i>
-					</div>
+					<span class="nav_btn" title="Adjust zoom level">
+						<i aria-hidden="true" class="ico magnify"></i>
+					</span>
 				</template>
-				<DropdownItem>
-					<input type="range" min="42" max="70" :value="zoomLevel.get()" @input="zoomSliderMoved"/>
+				<DropdownItem plain>
+					<label class="sr-only" :for="zoomId">Zoom level</label>
+					<input :id="zoomId" type="range" min="42" max="70" :value="zoomLevel.get()" @input="zoomSliderMoved"/>
 				</DropdownItem>
 			</Dropdown>
 			<!-- view options -->
-			<div v-if="supported?.viewMode && viewMode.value == 'list'"
+			<button v-if="supported?.viewMode && viewMode.value == 'list'"
+				type="button"
 				class="nav_btn"
 				title="Grid view"
+				aria-label="Switch to grid view"
 				@click="() => changeView('grid')">
-				<i class="ico grid"></i>
-			</div>
-			<div v-if="supported?.viewMode && viewMode.value == 'grid'"
+				<i aria-hidden="true" class="ico grid"></i>
+			</button>
+			<button v-if="supported?.viewMode && viewMode.value == 'grid'"
+				type="button"
 				class="nav_btn"
 				title="List view"
+				aria-label="Switch to list view"
 				@click="() => changeView('list')">
-				<i class="ico blist"></i>
-			</div>
+				<i aria-hidden="true" class="ico blist"></i>
+			</button>
 		</div>
 	</header>
 </template>

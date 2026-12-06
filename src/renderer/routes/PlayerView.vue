@@ -80,7 +80,15 @@ displayPlayer(movieId);
 
 <template>
 	<div id="full_page_container">
-		<object v-if="showObject" id="player_object" :src="swfUrl" type="application/x-shockwave-flash" ref="player-object">
+		<h1 class="sr-only" tabindex="-1">Video player</h1>
+		<object
+			v-if="showObject"
+			id="player_object"
+			:src="swfUrl"
+			type="application/x-shockwave-flash"
+			title="Video player (Flash)"
+			aria-label="Video player (Flash)"
+			ref="player-object">
 			<param v-for="[name, param] of Object.entries(params)" :name="name" :value="toAttrString(param)"/>
 		</object>
 	</div>

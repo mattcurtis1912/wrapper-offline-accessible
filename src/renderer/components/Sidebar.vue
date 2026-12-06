@@ -19,6 +19,10 @@ logo container
 	height: 50px;
 }
 .app_sidebar #logo_container .logo_btn {
+	background: none;
+	border: none;
+	display: block;
+	padding: 0;
 	border-radius: 3px;
 	transition: 0.2s var(--button-anim);
 	cursor: pointer;
@@ -33,6 +37,7 @@ logo container
 	transition: 0.205s var(--slide-anim);
 	pointer-events: none;
 	position: absolute;
+	top: 4px;
 	left: calc(50% - calc(175px / 2));
 	height: 41px;
 }
@@ -40,6 +45,7 @@ logo container
 	transition: 0.205s var(--slide-anim);
 	pointer-events: none;
 	position: absolute;
+	top: 4px;
 	left: calc(50% - calc(175px / 2));
 	height: 41px;
 }
@@ -55,6 +61,34 @@ sidebar sections *OR* grouped link containers
 /* sections */
 .app_sidebar>ul:first-of-type {
 	border-bottom: 1px solid hsl(240 14% 32% / 1);
+	padding-bottom: 7px;
+}
+/* "new" menu */
+.app_sidebar .create_container {
+	padding: 2px 8px 0;
+}
+.app_sidebar .create_container .dropdown.link {
+	overflow: visible;
+}
+.app_sidebar .create_container :deep(.dropdown_toggle) {
+	color: #fff;
+	cursor: pointer;
+	display: flex;
+	padding: 5px 8px;
+	width: calc(100% - 14px);
+	height: 100%;
+}
+.app_sidebar .create_container :deep(.dropdown_toggle:focus-visible) {
+	outline-offset: -3px;
+}
+.app_sidebar .create_container .create_inner {
+	display: flex;
+	align-items: center;
+}
+.app_sidebar .create_container :deep(.dropdown_content) {
+	top: 100%;
+	left: 0;
+	min-width: 200px;
 }
 .app_sidebar>ul:last-of-type {
 	border-top: 1px solid hsl(240 14% 32% / 1);
@@ -111,9 +145,15 @@ links
 	padding: 8px 8px;
 	width: calc(100% - 14px);
 }
-/* remove ugly button styling */
-.app_sidebar .link>button:focus {
-	outline: none;
+.app_sidebar .link>a:focus-visible,
+.app_sidebar .link>button:focus-visible {
+	outline-offset: -3px;
+}
+/* current page */
+.app_sidebar .link>a[aria-current="page"] {
+	background: hsl(240 17% 32% / 1);
+	border-radius: 4px;
+	font-weight: bold;
 }
 .app_sidebar .link::after {
 	content: "";
@@ -217,7 +257,7 @@ pinned links
 
 /* version string */
 .app_sidebar #wrapper_ver {
-	color: #909090;
+	color: #a8a8a8;
 	display: block;
 	font-size: 13px;
 	text-align: center;
@@ -328,8 +368,16 @@ collapsed
 .app_sidebar.collapsed .link[data-toggle] i.ico::before {
 	transform: scale(1);
 }
+/* keep the text for screen readers, just hide it visually */
 .app_sidebar.collapsed .link_text {
-	display: none;
+	border: 0;
+	clip: rect(0 0 0 0);
+	clip-path: inset(50%);
+	overflow: hidden;
+	position: absolute;
+	white-space: nowrap;
+	width: 1px;
+	height: 1px;
 }
 
 /**
@@ -363,6 +411,7 @@ cc + small window
 
 <script setup lang="ts">
 import { apiServer } from "../utils/AppInit";
+import { announce } from "../utils/a11y";
 import AppInfoModal from "./AppInfoModal.vue";
 import Dropdown from "./controls/Dropdown.vue";
 import DropdownItem from "./controls/DropdownItem.vue";
@@ -433,9 +482,14 @@ function watchWidth() {
  */
 async function charInput_input(e:InputEvent) {
 	const target = e.currentTarget as HTMLInputElement;
+	if (!target.files || target.files.length == 0) {
+		return;
+	}
 	const xmlData = await target.files[0].text();
+	target.value = "";
 	tempStorage.store("charXmlData", xmlData);
 	const themeId = extractCharThemeId(xmlData);
+	announce("Opening uploaded character in the character creator");
 	router.push("/characters/" + themeId);
 }
 
@@ -445,18 +499,34 @@ async function charInput_input(e:InputEvent) {
  */
 async function movieInput_input(e:InputEvent) {
 	const target = e.currentTarget as HTMLInputElement;
+	if (!target.files || target.files.length == 0) {
+		return;
+	}
 	const zipFile = target.files[0];
+	target.value = "";
 	const isStarter = movieUploadType.value == "starter";
+	const kind = isStarter ? "starter" : "video";
 	const body = new FormData();
 	body.append("import", zipFile);
 	if (isStarter) {
 		body.append("is_starter", "");
 	}
-	const res = await fetch(apiServer + "/api/movie/upload", {
-		method: "POST",
-		body
-	});
-	const json = await res.json();
+	announce(`Uploading ${kind} ${zipFile.name}`);
+	let json:{ id:string };
+	try {
+		const res = await fetch(apiServer + "/api/movie/upload", {
+			method: "POST",
+			body
+		});
+		if (!res.ok) {
+			throw new Error(res.statusText);
+		}
+		json = await res.json();
+	} catch (err) {
+		announce(`Could not upload the ${kind}. Make sure it is a Wrapper: Offline project zip file.`, true);
+		return;
+	}
+	announce(`${isStarter ? "Starter" : "Video"} uploaded`);
 	switch (localSettings.onMovieUpload) {
 		case "edit":
 			router.push("/movies/edit/" + json.id);
@@ -543,7 +613,7 @@ defineExpose({ slideMode, width });
 </script>
 
 <template>
-	<div class="app_sidebar" :class="{
+	<nav class="app_sidebar" aria-label="Main" :class="{
 		collapsed,
 		logo_collapsed: logoCollapsed,
 		slide_mode: slideMode.enabled,
@@ -553,50 +623,51 @@ defineExpose({ slideMode, width });
 		width: width + 'px'
 	}">
 		<div id="logo_container" :style="{width:width + 'px'}">
-			<div class="logo_btn" @click="openAppInfo" title="About Wrapper: Offline">
-				<img id="logo_icon" src="/img/logo_icon.svg" alt="Candy"/>
+			<button type="button" class="logo_btn" @click="openAppInfo" title="About Wrapper: Offline">
+				<img id="logo_icon" src="/img/logo_icon.svg" alt="Wrapper: Offline logo, two wrapped candies, one pink and one blue"/>
 				<img id="logo_wordmark" src="/img/logo_wordmark.svg" alt="Wrapper: Offline"/>
-			</div>
+			</button>
 		</div>
-		<ul>
-			<Dropdown>
+		<div class="create_container">
+			<Dropdown class="link create">
 				<template #toggle>
-					<li class="link create">
-						<button>
-							<i class="ico arr_r"></i>
-							<div class="link_text">New</div>
-						</button>
-					</li>
+					<span class="create_inner">
+						<i aria-hidden="true" class="ico arr_r"></i>
+						<span class="link_text">New</span>
+					</span>
 				</template>
-				<RouterLink to="/movies/create" class="dropdown_item">Create a video</RouterLink>
+				<RouterLink to="/movies/accessible" class="dropdown_item" role="menuitem" tabindex="-1">Create a video (accessible editor)</RouterLink>
+				<RouterLink to="/movies/create" class="dropdown_item" role="menuitem" tabindex="-1">Create a video (Flash editor)</RouterLink>
+				<RouterLink to="/characters/accessible" class="dropdown_item" role="menuitem" tabindex="-1">Create a character (accessible creator)</RouterLink>
 				<DropdownSeparator/>
 				<DropdownItem @click="charInput.click()">Upload a character</DropdownItem>
 				<DropdownItem @click="movieUpload_click()">Upload a video</DropdownItem>
 				<DropdownItem @click="starterUpload_click()">Upload a starter</DropdownItem>
 			</Dropdown>
-			<div class="spacer"></div>
+		</div>
+		<ul>
 			<li class="link">
 				<RouterLink to="/characters">
-					<i class="ico person"></i>
-					<div class="link_text">Characters</div>
+					<i aria-hidden="true" class="ico person"></i>
+					<span class="link_text">Characters</span>
 				</RouterLink>
 			</li>
 			<li class="link">
 				<RouterLink to="/movies">
-					<i class="ico film"></i>
-					<div class="link_text">Videos</div>
+					<i aria-hidden="true" class="ico film"></i>
+					<span class="link_text">Videos</span>
 				</RouterLink>
 			</li>
 			<li class="link">
 				<RouterLink to="/starters">
-					<i class="ico briefcase"></i>
-					<div class="link_text">Starters</div>
+					<i aria-hidden="true" class="ico briefcase"></i>
+					<span class="link_text">Starters</span>
 				</RouterLink>
 			</li>
 			<li class="link">
 				<RouterLink to="/assets">
-					<i class="ico cloud"></i>
-					<div class="link_text">Your Library</div>
+					<i aria-hidden="true" class="ico cloud"></i>
+					<span class="link_text">Your Library</span>
 				</RouterLink>
 			</li>
 		</ul>
@@ -606,35 +677,36 @@ defineExpose({ slideMode, width });
 				<ul>
 					<li class="link" title="Get answers to various questions you may have">
 						<a href="javascript:window.appWindow.openFAQ();">
-							<i class="ico interr"></i>
-							<div class="link_text">FAQ</div>
+							<i aria-hidden="true" class="ico interr"></i>
+							<span class="link_text">FAQ</span>
 						</a>
 					</li>
-					<div class="divider"></div>
+					<li class="divider" aria-hidden="true"></li>
 					<li class="link" title="Need help with Wrapper? Chat with our community on Discord!">
 						<a href="javascript:window.appWindow.openDiscord();">
-							<i class="ico speech"></i>
-							<div class="link_text">Discord</div>
+							<i aria-hidden="true" class="ico speech"></i>
+							<span class="link_text">Discord</span>
 						</a>
 					</li>
 				</ul>
 			</li>
 			<li class="link" title="Configure Wrapper">
-				<button @click="openSettings">
-					<i class="ico cog"></i>
-					<div class="link_text">Settings</div>
+				<button type="button" @click="openSettings">
+					<i aria-hidden="true" class="ico cog"></i>
+					<span class="link_text">Settings</span>
 				</button>
 			</li>
-			<span id="wrapper_ver">{{ wrapperVer }}</span>
+			<li id="wrapper_ver">Version {{ wrapperVer }}</li>
 		</ul>
 		<div
 			v-if="!slideMode.enabled"
 			class="dragger"
+			aria-hidden="true"
 			:style="{left: width - 3 + 'px'}"
 			@mousedown="draggerDown"></div>
 		<SettingsModal v-if="displaySettings" @user-close="closeSettings"/>
 		<AppInfoModal v-if="displayAppInfo" @user-close="closeAppInfo"/>
-		<input type="file" ref="char-input" accept=".xml" @input="charInput_input"/>
-		<input type="file" ref="movie-input" accept=".zip" @input="movieInput_input"/>
-	</div>
+		<input type="file" ref="char-input" accept=".xml" aria-hidden="true" tabindex="-1" @input="charInput_input"/>
+		<input type="file" ref="movie-input" accept=".zip" aria-hidden="true" tabindex="-1" @input="movieInput_input"/>
+	</nav>
 </template>

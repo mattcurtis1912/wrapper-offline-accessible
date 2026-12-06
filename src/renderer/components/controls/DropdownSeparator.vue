@@ -10,5 +10,5 @@
 <script lang="ts" setup></script>
 
 <template>
-	<div class="line"></div>
+	<div class="line" role="separator"></div>
 </template>

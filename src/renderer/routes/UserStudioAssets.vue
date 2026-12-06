@@ -5,6 +5,7 @@
 </style>
 
 <script setup lang="ts">
+import { announce } from "../utils/a11y";
 import { apiServer } from "../utils/AppInit";
 import type { Asset } from "../interfaces/Asset";
 import AssetRowOptions from "../components/list/options/AssetRowOptions.vue";
@@ -79,8 +80,8 @@ function assetSortCb(asset1:Asset, asset2:Asset): number {
 			return type1.localeCompare(type2) * mul;
 		}
 		default: {
-			const compare1 = asset1[sortOption].toString();
-			const compare2 = asset2[sortOption].toString();
+			const compare1 = (asset1[sortOption] ?? "").toString();
+			const compare2 = (asset2[sortOption] ?? "").toString();
 			return compare1.localeCompare(compare2) * mul;
 		}
 	}
@@ -156,6 +157,10 @@ async function loadAssetList() {
 	setTimeout(() => {
 		isLoading.value = false;
 	}, 80);
+	const count = assetList.value.length;
+	announce(count == 0 ?
+		"Your library is empty" :
+		`${count} ${count == 1 ? "asset" : "assets"} in your library`);
 }
 
 watch(() => route.path, routeUpdated);
@@ -183,6 +188,8 @@ initList();
 					load_state: isLoading
 				}"
 				ref="base-tree"
+				label="Your Library"
+				:busy="isLoading"
 				:data="{ folders:[], entries:assetList }"
 				:row-component="AssetListRow"
 				:row-options-component="AssetRowOptions"

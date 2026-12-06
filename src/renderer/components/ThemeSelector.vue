@@ -26,6 +26,12 @@ theme
 .theme_sel_popup .theme {
 	background-color: hsl(252deg 16% 97%);
 	border: 1px solid hsl(252deg 16% 82%);
+	color: inherit;
+	font-family: inherit;
+	text-align: left;
+	overflow: hidden;
+	vertical-align: top;
+	padding: 0;
 	border-radius: 3px;
 	transition: 0.12s cubic-bezier(0.7, 0.5, 0.3, 1);
 	display: inline-flex;
@@ -67,6 +73,23 @@ theme
 .theme_sel_popup .theme:hover .banner {
 	object-position: center -15px;
 	opacity: 0.5;
+}
+
+/* keyboard focus looks the same as hovering */
+.theme_sel_popup .theme:focus-visible {
+	background-color: hsl(338deg 55% 85%);
+	border-color: hsl(338deg 55% 77%);
+	color: #fff;
+	text-shadow: 0 0 10px #000;
+}
+.theme_sel_popup .theme:focus-visible .banner {
+	object-position: center -15px;
+	opacity: 0.5;
+}
+html.dark .theme_sel_popup .theme:focus-visible {
+	background-color: #5d4354;
+	border-color: #6b3f56;
+	color: #ffd2e3;
 }
 
 html.dark .theme_sel_popup .row {
@@ -140,6 +163,8 @@ import Button from "./controls/Button.vue";
 import { onMounted, ref } from "vue";
 import Popup from "./Popup.vue";
 import { Theme, useSortedList } from "../composables/useThemeList";
+import { themeImageText } from "../data/themeImages";
+import { useRouter } from "vue-router";
 
 defineEmits<{
 	themeClicked: [Theme]
@@ -149,32 +174,59 @@ const props = defineProps<{
 	ccFilter?: boolean,
 	headingFor: string,
 }>();
+const router = useRouter();
 const themeList = ref<Theme[][]>([]);
 
+/**
+ * leaves the theme selector, back to the video list
+ */
+function cancel() {
+	router.push("/");
+}
+
 onMounted(async () => {
-	themeList.value = await useSortedList(props.ccFilter);
+	// some theme columns can be empty, skip them so there are no empty groups
+	themeList.value = (await useSortedList(props.ccFilter)).filter((c) => c && c.length > 0);
 });
 </script>
 
 <template>
 	<div class="theme_selector">
-		<Popup class="theme_sel_popup hidden">
+		<Popup class="theme_sel_popup hidden" @close="cancel">
 			<template #small-heading>{{ props.headingFor }}</template>
 			<template #large-heading>Select a theme</template>
 
-			<div class="row" v-for="column in themeList">
-				<div v-for="theme in column"
+			<p v-if="themeList.length == 0" role="status">Loading themes…</p>
+			<div class="row" v-for="column in themeList" role="group" aria-label="Themes">
+				<!--
+				the button is named by the theme's name and described by its two
+				pictures, so NVDA says eg. "Comedy World, button" and then the
+				picture descriptions
+				-->
+				<button
+					v-for="theme in column"
+					type="button"
 					class="theme"
 					:data-id="theme.id"
+					:aria-labelledby="`theme_name_${theme.id}`"
+					:aria-describedby="`theme_icon_${theme.id} theme_banner_${theme.id}`"
 					@click="$emit('themeClicked', theme)">
-					<img class="banner" :src="`/img/themes/banners/${theme.id}.webp`" alt=""/>
-					<img class="icon" :src="`/img/themes/icons/${theme.id}.webp`" alt=""/>
-					{{ theme.name }}
-				</div>
+					<img
+						class="banner"
+						:id="`theme_banner_${theme.id}`"
+						:src="`/img/themes/banners/${theme.id}.webp`"
+						:alt="`Picture: ${themeImageText(theme.id, theme.name).banner}`"/>
+					<img
+						class="icon"
+						:id="`theme_icon_${theme.id}`"
+						:src="`/img/themes/icons/${theme.id}.webp`"
+						:alt="`Icon: ${themeImageText(theme.id, theme.name).icon}`"/>
+					<span :id="`theme_name_${theme.id}`">{{ theme.name }}</span>
+				</button>
 			</div>
-			
+
 			<template #foot>
-				<Button><RouterLink to="/">Cancel</RouterLink></Button>
+				<Button @click="cancel">Cancel</Button>
 			</template>
 		</Popup>
 	</div>

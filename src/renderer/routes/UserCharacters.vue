@@ -1,4 +1,7 @@
 <style>
+.a11y_cc_link {
+	margin: 10px 20px;
+}
 #cc_object[src*="cc_browser.swf"] {
 	display: block;
 	margin: auto;
@@ -145,6 +148,10 @@ onMounted(() => {
 			state="cc"
 			@download-click="charDownload"/>
 		<div class="page_contents">
+			<p class="a11y_cc_link">
+				Using a screen reader? The character creator below is Flash.
+				<RouterLink :to="`/characters/accessible/${route.params.themeId || ''}`">Create a character in the accessible character creator</RouterLink>
+			</p>
 			<theme-selector
 				heading-for="Characters"
 				v-if="showSelector"

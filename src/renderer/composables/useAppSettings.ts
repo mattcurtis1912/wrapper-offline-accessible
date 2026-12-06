@@ -20,14 +20,21 @@ class AppSettings {
 		return this.settings;
 	}
 
-	set(id:string, value:boolean|string) {
+	async set(id:string, value:boolean|string) {
 		const form = new FormData();
 		form.append("setting", id);
 		form.append("value", value.toString());
-		fetch(`${apiServer}/api/settings/update`, {
+		const res = await fetch(`${apiServer}/api/settings/update`, {
 			method: "POST",
 			body: form
 		});
+		if (!res.ok) {
+			throw new Error("Failed to save setting " + id);
+		}
+		// keep the local copy in sync so the new value is used right away.
+		// the server turns "true" and "false" into booleans, so do the same
+		const str = value.toString();
+		this.settings[id] = str == "true" ? true : str == "false" ? false : value;
 	}
 
 	/**

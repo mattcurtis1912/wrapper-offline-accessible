@@ -36,6 +36,42 @@ a:hover {
 	text-decoration: initial;
 }
 
+/**
+accessibility
+**/
+/* text that only screen readers can see */
+.sr-only {
+	border: 0;
+	clip: rect(0 0 0 0);
+	clip-path: inset(50%);
+	overflow: hidden;
+	position: absolute;
+	white-space: nowrap;
+	margin: -1px;
+	padding: 0;
+	width: 1px;
+	height: 1px;
+}
+/* make keyboard focus visible everywhere, including dark mode */
+:focus-visible {
+	outline: 3px solid #1a73e8 !important;
+	outline-offset: 2px;
+}
+html.dark :focus-visible {
+	outline-color: #8ab4f8 !important;
+}
+/* headings that receive focus programmatically shouldn't get a ring from mouse users */
+h1[tabindex="-1"]:focus:not(:focus-visible) {
+	outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+	*, *::before, *::after {
+		animation-duration: 0.001ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.001ms !important;
+	}
+}
+
 html.dark {
 	--popup-gradient-bg: radial-gradient(#1e1d25, #0e0d11);
 }
@@ -80,7 +116,7 @@ if (params.get("redirect")) {
 }
 
 onMounted(() => {
-	document.getElementById("noscript").remove();
+	document.getElementById("noscript")?.remove();
 });
 
 </script>

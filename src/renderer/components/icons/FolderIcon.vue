@@ -8,8 +8,9 @@ defineProps<{
 <template>
 	<svg
 	class="folder_icon"
+	aria-hidden="true"
+	focusable="false"
 	version="1.1"
-	id="svg1"
 	width="30"
 	height="30"
 	viewBox="0 0 30 30"
