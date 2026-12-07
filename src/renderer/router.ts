@@ -34,7 +34,9 @@ const routes:RouteRecordRaw[] = [
 		path: "/characters/accessible/:ccThemeId?",
 		component: AccessibleCharacterView,
 		meta: {
-			title: "Accessible Character Creator"
+			title: "Accessible Character Creator",
+			// choosing a style updates the optional theme parameter in place
+			keepFocusOnParamChange: true,
 		},
 	},
 	{
@@ -144,6 +146,17 @@ router.afterEach((to, from) => {
 		return;
 	}
 	if (to.path == from.path) {
+		return;
+	}
+	/*
+	choosing a character style only changes the page's optional parameter
+	(:ccThemeId) on the same route record. the menu the user is choosing from
+	is still open, so moving focus to the heading would yank it away mid-choice.
+	only pages that opt in (meta.keepFocusOnParamChange) skip focus for this.
+	*/
+	if (to.meta.keepFocusOnParamChange &&
+		to.matched.length == from.matched.length &&
+		to.matched.every((record, i) => record === from.matched[i])) {
 		return;
 	}
 	// wait for the new route's components to render

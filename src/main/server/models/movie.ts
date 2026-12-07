@@ -33,20 +33,26 @@ export default class MovieModel {
 	static delete(id:string): Promise<void> {
 		return new Promise((res, rej) => {
 			// if movie delete from movies, if starter delete from assets
-			if (database.get("movies", id)) {
-				database.delete("movies", id);
-			} else if (database.select("assets", {
+			const inMovies = !!database.get("movies", id);
+			const inAssets = !inMovies && database.select("assets", {
 				id: id,
 				type: "movie"
-			}).length > 0) {
-				database.delete("assets", id);
-			} else {
+			}).length > 0;
+			const file = join(this.folder, id + ".xml");
+			const thumb = join(this.folder, id + ".png");
+			// an earlier failed delete may have removed the database row but left
+			// the files, so clean those up too instead of saying it doesn't exist
+			if (!inMovies && !inAssets && !fs.existsSync(file) && !fs.existsSync(thumb)) {
 				return rej("404");
 			}
 
-			fs.unlinkSync(join(this.folder, id + ".xml"));
+			// remove the files first: if that fails, the database entry is still
+			// there and the delete can simply be tried again
+			if (fs.existsSync(file)) fs.unlinkSync(file);
 			// (a video may have no thumbnail)
-			fs.rmSync(join(this.folder, id + ".png"), { force: true });
+			if (fs.existsSync(thumb)) fs.unlinkSync(thumb);
+			if (inMovies) database.delete("movies", id);
+			else if (inAssets) database.delete("assets", id);
 			res();
 		});
 	}

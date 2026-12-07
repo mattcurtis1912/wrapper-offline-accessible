@@ -54,8 +54,36 @@ export default class CharModel {
 		info.id ||= generateId();
 		Database.insert("assets", info as Char);
 
-		// fix handheld props for v2 cc themes by inserting version="2.0"
-		if (!this.isSkeleton(info.themeId) && xml.indexOf("version=\"2.0\"") == -1) {
+		// save the file
+		this.writeXml(info.id, xml, info.themeId);
+		return info.id;
+	}
+
+	/**
+	 * updates an existing character's metadata and xml, keeping its id
+	 * @param id the character id
+	 * @param xml a buffer of the new character xml
+	 * @param info character metadata to change
+	 * @returns did it work or not
+	 */
+	static update(id:string, xml:Buffer, info:Partial<Char>): boolean {
+		const existing = Database.get("assets", id) as any;
+		if (!existing || existing.data.type != "char") {
+			return false;
+		}
+		Database.update("assets", id, info);
+		this.writeXml(id, xml, info.themeId || existing.data.themeId);
+		return true;
+	}
+
+	/**
+	 * writes a character xml, fixing handheld props for v2 cc themes
+	 * @param id the character id
+	 * @param xml the character xml
+	 * @param themeId the character's theme
+	 */
+	private static writeXml(id:string, xml:Buffer, themeId:string) {
+		if (!this.isSkeleton(themeId) && xml.indexOf("version=\"2.0\"") == -1) {
 			const end = xml.indexOf(">", xml.indexOf("<cc_char"));
 			xml = Buffer.concat([
 				xml.subarray(0, end),
@@ -63,10 +91,7 @@ export default class CharModel {
 				xml.subarray(end)
 			]);
 		}
-
-		// save the file
-		fs.writeFileSync(path.join(this.folder, `${info.id}.xml`), xml);
-		return info.id;
+		fs.writeFileSync(path.join(this.folder, `${id}.xml`), xml);
 	}
 
 	/**
