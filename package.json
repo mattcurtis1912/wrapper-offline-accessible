@@ -11,7 +11,7 @@
 		"dev": "concurrently \"node scripts/build.mjs --dev\" \"vite dev\"",
 		"build": "vite build && node scripts/build.mjs",
 		"preview": "npm run build && electron dist/main.js",
-		"package": "npm run build && npx electron-packager dist --ignore=^/resources/static"
+		"package": "npm run build && node scripts/package.mjs"
 	},
 	"engines": {
 		"node": ">=16"
@@ -62,5 +62,11 @@
 	"author": "Wrapper: Offline",
 	"bugs": {
 		"url": "https://github.com/Wrapper-Offline/Wrapper-Offline/issues"
+	},
+	"allowScripts": {
+		"sharp@0.34.4": true,
+		"electron@11.5.0": true,
+		"esbuild@0.27.0": true,
+		"esbuild@0.25.10": true
 	}
 }

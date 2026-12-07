@@ -66,6 +66,15 @@ html.dark .note {
 html.dark .description {
 	background: hsl(250 9% 18%);
 }
+.char_list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.char_list li {
+	margin: 0;
+	padding: 0;
+}
 .a11y_cc :deep(.btn[aria-disabled="true"]) {
 	opacity: 0.6;
 	cursor: default;
@@ -83,7 +92,7 @@ accessible character creator
 import { announce, focusMainHeading } from "../utils/a11y";
 import { apiServer } from "../utils/AppInit";
 import Button from "../components/controls/Button.vue";
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 interface CCPart {
@@ -106,6 +115,17 @@ interface CCBody {
 	name: string,
 	colors: CCColor[],
 	parts: CCPart[],
+}
+interface UserCharacter {
+	id: string,
+	title: string,
+	theme: string,
+	themeName: string,
+}
+interface EditableCharacter extends UserCharacter {
+	body: string,
+	colors: Record<string, string>,
+	parts: Record<string, string>,
 }
 
 const route = useRoute();
@@ -157,8 +177,13 @@ const parts = ref<Record<string, string>>({});
 const loading = ref(true);
 const loadError = ref("");
 const saving = ref(false);
-const saved = ref<{ id:string, title:string } | null>(null);
+const saved = ref<{ id:string, title:string, updated?:boolean } | null>(null);
 const description = ref("");
+/** the character being edited, or null when making a new one */
+const editingId = ref<string | null>(null);
+const mine = ref<UserCharacter[]>([]);
+const mineLoading = ref(true);
+const mineError = ref("");
 
 const body = computed(() => bodies.value.find((b) => b.id == bodyId.value));
 
@@ -200,25 +225,134 @@ async function loadTheme() {
 	}
 }
 
-/** back to the body type's starting look */
-function resetLook() {
+/**
+ * back to the body type's starting look. when changing body type, choices the
+ * new body still offers are kept, so switching back and forth doesn't throw
+ * away a whole character
+ */
+function resetLook(keepChoices = false) {
 	const b = body.value;
 	if (!b) return;
-	colors.value = Object.fromEntries(b.colors.map((c) => [c.slot, c.value]));
-	parts.value = Object.fromEntries(b.parts.map((p) => [p.type, p.current]));
+	const nextColors:Record<string, string> = {};
+	const nextParts:Record<string, string> = {};
+	for (const c of b.colors) {
+		const current = colors.value[c.slot];
+		nextColors[c.slot] = keepChoices && current ? current : c.value;
+	}
+	for (const p of b.parts) {
+		const current = parts.value[p.type];
+		const keep = keepChoices && (p.options.includes(current) || (!p.required && current == ""));
+		nextParts[p.type] = keep ? current : p.current;
+	}
+	colors.value = nextColors;
+	parts.value = nextParts;
 	saved.value = null;
 }
 
 let quietBody = false;
-watch(bodyId, (id, old) => {
+watch(bodyId, (_id, old) => {
 	if (!old || quietBody) return;
+	resetLook(true);
+	const name = body.value?.name;
+	announce(editingId.value
+		? `Body type ${name}. Some choices reset. Saving rebuilds this body's parts and extras.`
+		: `Body type ${name}. Some choices reset.`);
+});
+/** set while a saved character's own style is being loaded */
+let quietTheme = false;
+	watch(themeId, async (id) => {
+	if (quietTheme) {
+		quietTheme = false;
+		return;
+	}
+	// the style supplies its own first body type; it isn't a separate change
+	quietBody = true;
+	try {
+		router.replace(`/characters/accessible/${id}`);
+		await loadTheme();
+		await nextTick();
+	} finally {
+		quietBody = false;
+	}
+	if (!loadError.value) announce(`${themeName.value} style loaded. Parts and colours went back to that style's starting look.`);
+});
+
+async function loadMine() {
+	mineLoading.value = true;
+	mineError.value = "";
+	try {
+		const res = await fetch(`${apiServer}/api/accessible/cc/mine`);
+		const json = await res.json();
+		if (!res.ok) throw new Error(json.msg || "Your characters couldn't be loaded.");
+		mine.value = json.characters ?? [];
+	} catch (e) {
+		mineError.value = (e as Error).message;
+	} finally {
+		mineLoading.value = false;
+	}
+}
+
+/** loads a saved character back into the form, so it can be changed and saved again */
+async function editCharacter(c:UserCharacter) {
+	// if this load fails, don't let Save changes overwrite the character that
+	// was being edited a moment ago
+	editingId.value = null;
+	saved.value = null;
+	announce(`Opening ${c.title}`);
+	try {
+		const res = await fetch(`${apiServer}/api/accessible/cc/char?id=${encodeURIComponent(c.id)}`);
+		const json = await res.json() as EditableCharacter & { msg?:string };
+		if (!res.ok) throw new Error(json.msg || "That character couldn't be opened.");
+		if (themeId.value != json.theme) {
+			quietTheme = true;
+			themeId.value = json.theme;
+			router.replace(`/characters/accessible/${json.theme}`);
+			// let the style watcher skip the reload we're about to do ourselves
+			await nextTick();
+			quietTheme = false;
+		}
+		quietBody = true;
+		await loadTheme();
+		await nextTick();
+		if (loadError.value) throw new Error(loadError.value);
+		bodyId.value = json.body;
+		await nextTick();
+		quietBody = false;
+		const b = body.value;
+		if (!b) throw new Error("That character's body type wasn't found.");
+		resetLook();
+		// take only the colours and parts this style still offers
+		for (const color of b.colors) {
+			const value = json.colors?.[color.slot];
+			if (value) colors.value[color.slot] = value;
+		}
+		for (const part of b.parts) {
+			const value = json.parts?.[part.type];
+			if (value && part.options.includes(value)) parts.value[part.type] = value;
+		}
+		title.value = json.title;
+		editingId.value = json.id;
+		description.value = "";
+		saved.value = null;
+		announce(`Editing ${json.title}, ${json.themeName} style. Change anything, then choose Save changes.`, true);
+		document.getElementById("cc_name")?.focus();
+	} catch (e) {
+		quietBody = false;
+		quietTheme = false;
+		announce((e as Error).message, true);
+	}
+}
+
+/** stops editing and goes back to making a separate character */
+function stopEditing() {
+	editingId.value = null;
+	saved.value = null;
+	description.value = "";
+	title.value = "";
 	resetLook();
-	announce(`Body type changed to ${body.value?.name}. Parts and colours went back to its starting look.`);
-});
-watch(themeId, (id) => {
-	router.replace(`/characters/accessible/${id}`);
-	loadTheme();
-});
+	announce("Editing stopped. You're making a new character now.", true);
+	document.getElementById("cc_name")?.focus();
+}
 
 function styleNumber(p:CCPart, id:string): number {
 	return p.options.indexOf(id) + 1;
@@ -285,6 +419,7 @@ async function save() {
 	try {
 		const body = new FormData();
 		body.append("data", JSON.stringify({
+			...(editingId.value ? { id: editingId.value } : {}),
 			theme: themeId.value,
 			body: bodyId.value,
 			title: title.value.trim(),
@@ -295,7 +430,12 @@ async function save() {
 		const json = await res.json();
 		if (!res.ok) throw new Error(json.msg || "The character couldn't be saved.");
 		saved.value = json;
-		announce(`${json.title} saved. They're now in your characters, in the Add character list of ${themeName.value} videos.`, true);
+		if (json.updated) {
+			announce(`Changes to ${json.title} saved.`, true);
+		} else {
+			announce(`${json.title} saved. They're now in your characters, in the Add character list of ${themeName.value} videos.`, true);
+		}
+		await loadMine();
 	} catch (e) {
 		announce((e as Error).message, true);
 	} finally {
@@ -318,6 +458,7 @@ onMounted(async () => {
 	} else {
 		await loadTheme();
 	}
+	loadMine();
 	focusMainHeading();
 });
 </script>
@@ -326,7 +467,8 @@ onMounted(async () => {
 	<div class="a11y_cc">
 		<div class="cc_top" role="toolbar" aria-label="Character">
 			<h1 tabindex="-1">Accessible character creator</h1>
-			<Button primary :aria-disabled="saving ? 'true' : undefined" @click="save">{{ saving ? "Saving…" : "Save character" }}</Button>
+			<Button primary :aria-disabled="saving ? 'true' : undefined" @click="save">{{ saving ? "Saving…" : editingId ? "Save changes" : "Save character" }}</Button>
+			<Button v-if="editingId" @click="stopEditing">New character</Button>
 			<Button @click="describe">Describe character</Button>
 			<Button @click="surpriseAll">Surprise me with everything</Button>
 			<Button @click="exit">Exit</Button>
@@ -335,7 +477,20 @@ onMounted(async () => {
 		<p v-if="loading" role="status">Loading…</p>
 		<p v-if="loadError" role="alert">{{ loadError }}</p>
 		<p v-if="description" class="description">{{ description }}</p>
-		<p v-if="saved" class="note">Saved {{ saved.title }}. Make another by changing things and saving again with a new name.</p>
+		<p v-if="saved" class="note">{{ saved.updated ? `Saved changes to ${saved.title}.` : `Saved ${saved.title}. Make another by changing things and saving again with a new name.` }}</p>
+		<p v-if="editingId" class="note" role="status">Editing {{ title || "a character" }}. Save changes updates them; New character starts a separate one. Changing the style starts that style's look over. Changing the body type keeps your choices where it can; saving rebuilds the character for that body and resets old part positions and extras.</p>
+
+		<section aria-labelledby="sec_mine">
+			<h2 id="sec_mine">Your characters</h2>
+			<p v-if="mineError" role="alert">{{ mineError }}</p>
+			<p v-else-if="mineLoading && !mine.length" role="status">Loading your characters…</p>
+			<p v-else-if="!mine.length" class="note">You haven't saved any characters yet. Make one below and it will show up here, ready to edit.</p>
+			<ul v-else class="char_list">
+				<li v-for="c in mine" :key="c.id">
+					<Button @click="editCharacter(c)">Edit {{ c.title }}, {{ c.themeName }}</Button>
+				</li>
+			</ul>
+		</section>
 
 		<section aria-labelledby="sec_basics">
 			<h2 id="sec_basics">Basics</h2>

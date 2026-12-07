@@ -27,6 +27,29 @@ import { XmlDocument } from "xmldoc";
 
 const FPS = 24;
 
+/**
+ * deletes a file if it exists. (fs.rmSync isn't in the Node 12 that Electron 11
+ * runs, even though the build machine's Node has it)
+ */
+function removeFile(file:string) {
+	try {
+		if (fs.existsSync(file)) fs.unlinkSync(file);
+	} catch (e) {}
+}
+
+/** deletes a folder and everything in it, without fs.rmSync */
+function removeDir(dir:string) {
+	if (!fs.existsSync(dir)) return;
+	for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+		const p = join(dir, entry.name);
+		if (entry.isDirectory()) removeDir(p);
+		else removeFile(p);
+	}
+	try {
+		fs.rmdirSync(dir);
+	} catch (e) {}
+}
+
 export type ExportState = "preparing" | "loading" | "recording" | "mixing" | "done" | "failed" | "cancelled";
 
 export interface ExportJob {
@@ -150,7 +173,7 @@ async function run(job:ExportJob, xmlPath:string, isCancelled:() => boolean, cle
 	const wide = xml.attr.isWide != "0";
 
 	const tmp = fs.mkdtempSync(join(os.tmpdir(), "wo-export-"));
-	cleanups.push(() => fs.rmSync(tmp, { recursive: true, force: true }));
+	cleanups.push(() => removeDir(tmp));
 
 	// the soundtrack's files
 	job.message = "Preparing the sounds";
@@ -174,7 +197,7 @@ async function run(job:ExportJob, xmlPath:string, isCancelled:() => boolean, cle
 	const outPath = join(Directories.export, outName);
 	await mixAndMux(videoPath, sounds, totalFrames, outPath, cleanups);
 	if (isCancelled()) {
-		fs.rmSync(outPath, { force: true });
+		removeFile(outPath);
 		return;
 	}
 	job.file = outPath;
@@ -330,7 +353,7 @@ async function mixAndMux(videoPath:string, sounds:MovieSoundInfo[], totalFrames:
 	);
 	const { code, stderr } = await runFfmpeg(args, cleanups);
 	if (code != 0) {
-		fs.rmSync(outPath, { force: true });
+		removeFile(outPath);
 		throw new Error("ffmpeg couldn't mix the sound: " + stderr.split("\n").filter(Boolean).slice(-3).join(" "));
 	}
 }

@@ -71,7 +71,8 @@ doesn't end up in the video.
 ## Downloads / Installation
 Download the latest Windows build from the
 [Releases page](../../releases/latest). Extract the zip and run
-`Wrapper Offline Accessible.exe` from the extracted folder.
+`Wrapper Offline Accessible.exe` from the extracted folder. (If you built it
+yourself with `npm run package`, the executable is `wrapper-offline.exe`.)
 
 ## Development
 To run Offline with a development server, run the following under the root folder of Offline:
@@ -86,11 +87,12 @@ npm run preview
 ```
 
 ### Packaging
-To build a full copy of Offline:
+`npm run build` only compiles the app into `dist`; it does not create an executable.
+To build the Windows executable, with the `resources` folder it needs, run:
 ```
 npm run package
 ```
-*You will need to copy the `resources` folder manually. It needs to go in the resources folder of the build.*
+The executable is `wrapper-offline-win32-x64/wrapper-offline.exe` inside the generated folder.
 
 Notes on the movie file format the accessible editor writes are in
 [`docs/accessible-editor/movie-format.md`](docs/accessible-editor/movie-format.md).

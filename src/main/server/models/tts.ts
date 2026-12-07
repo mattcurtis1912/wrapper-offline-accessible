@@ -3,6 +3,7 @@ import { once } from "events";
 import { Readable } from "stream";
 import voiceList from "../data/voices.json";
 import fileUtil from "../utils/fileUtil";
+import { isSapiVoice, synthesizeSapiVoice } from "../utils/sapi";
 
 /**
  * uses tts demos to generate tts
@@ -14,12 +15,21 @@ export default function processVoice(
 	text:string
 ): Promise<Buffer | Readable> {
 	return new Promise(async (resolve, rej) => {
+		text = text.trim();
+
+		// voices installed on this computer (SAPI 4 and 5) don't come from voices.json
+		if (isSapiVoice(voiceName)) {
+			try {
+				return resolve(await synthesizeSapiVoice(voiceName, text));
+			} catch (e) {
+				return rej(e);
+			}
+		}
+
 		const voice = voiceList.voices[voiceName];
 		if (typeof voice == "undefined") {
 			return rej("Requested voice is unavailable");
 		}
-
-		text = text.trim();
 
 		try {
 			switch (voice.source) {

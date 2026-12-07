@@ -16,6 +16,8 @@ import MovieModel from "../models/movie";
 import path from "path";
 import sharp from "sharp";
 import { canPreview, isBrokenSound, playableSound } from "../utils/swfSound";
+import { CatalogBackground, mergeBackgrounds } from "../utils/backgrounds";
+import { getSapiVoices } from "../utils/sapi";
 import voiceInfo from "../data/voices.json";
 import familyParts from "../data/cc_parts/family.json";
 import cc2Parts from "../data/cc_parts/cc2.json";
@@ -100,7 +102,7 @@ group.route("GET", "/api/accessible/theme", (req, res) => {
 		return res.status(e == "404" ? 404 : 400).json({ msg: "Unknown theme" });
 	}
 
-	const backgrounds = [];
+	const backgrounds:CatalogBackground[] = [];
 	// ready-made rooms: a background plus furniture
 	for (const cbg of theme.childrenNamed("compositebg")) {
 		if (cbg.attr.enable == "N") continue;
@@ -118,7 +120,7 @@ group.route("GET", "/api/accessible/theme", (req, res) => {
 	}
 	backgrounds.sort((a, b) => a.order - b.order);
 	// plain backgrounds
-	const plain = [];
+	const plain:CatalogBackground[] = [];
 	for (const bg of theme.childrenNamed("background")) {
 		if (bg.attr.enable == "N") continue;
 		plain.push({
@@ -190,7 +192,7 @@ group.route("GET", "/api/accessible/theme", (req, res) => {
 		id: themeId,
 		name: theme.attr.name,
 		ccThemeId,
-		backgrounds: [...backgrounds, ...plain],
+		backgrounds: mergeBackgrounds(backgrounds, plain),
 		characters,
 		props,
 		// themes whose characters come from the theme itself (not the character
@@ -277,7 +279,7 @@ const WORKING_ENGINES = new Set([
 	"acapela", "cepstral", "cereproc", "nuance", "readloud",
 	"streamlabs", "svox", "svox2", "tiktok", "vocalware",
 ]);
-group.route("GET", "/api/accessible/voices", (req, res) => {
+group.route("GET", "/api/accessible/voices", async (req, res) => {
 	const voices = voiceInfo.voices as Record<string, any>;
 	const languages = voiceInfo.languages as Record<string, string>;
 	const engines:Record<string, any> = {};
@@ -303,7 +305,26 @@ group.route("GET", "/api/accessible/voices", (req, res) => {
 			country: v.country,
 		});
 	}
-	const list = Object.values(engines).sort((a:any, b:any) => a.name.localeCompare(b.name));
+	const list:any[] = Object.values(engines);
+	// voices installed on this computer, only when they can actually be used
+	const sapi = await getSapiVoices();
+	for (const [engineId, sapiVoices] of [["sapi5", sapi.sapi5], ["sapi4", sapi.sapi4]] as const) {
+		if (!sapiVoices.length) continue;
+		list.push({
+			id: engineId,
+			name: engineId == "sapi5" ? "SAPI 5 (Windows)" : "SAPI 4 (Windows)",
+			working: true,
+			voices: sapiVoices.map((v) => ({
+				id: v.id,
+				name: v.name,
+				language: v.language,
+				languageName: v.languageName,
+				gender: v.gender,
+				country: v.country,
+			})),
+		});
+	}
+	list.sort((a, b) => a.name.localeCompare(b.name));
 	for (const e of list) {
 		e.voices.sort((a:any, b:any) =>
 			a.languageName.localeCompare(b.languageName) || a.name.localeCompare(b.name));
@@ -700,12 +721,91 @@ group.route("GET", "/api/accessible/cc", (req, res) => {
 	res.json({ id: themeId, name: CC_THEMES[themeId], bodies });
 });
 
+/*
+the user's saved characters, for the character creator's edit list
+*/
+group.route("GET", "/api/accessible/cc/mine", (req, res) => {
+	const characters = (Database.select("assets", { type: "char" }) as any[])
+		.filter((a) => a.type == "char" && typeof CC_THEMES[a.themeId] == "string")
+		.map((a) => ({
+			id: String(a.id),
+			title: String(a.title || "Untitled character"),
+			theme: a.themeId,
+			themeName: CC_THEMES[a.themeId],
+		}))
+		.sort((a, b) => a.title.localeCompare(b.title));
+	res.json({ characters });
+});
+
+/*
+a saved character's current look, to load back into the creator for editing
+*/
+group.route("GET", "/api/accessible/cc/char", (req, res) => {
+	const id = String(req.query.id || "");
+	if (!/^[\w-]+$/.test(id)) {
+		return res.status(400).json({ msg: "Bad id" });
+	}
+	const row = Database.get("assets", id) as any;
+	if (!row || row.data.type != "char") {
+		return res.status(404).json({ msg: "That character isn't in your characters." });
+	}
+	const theme = String(row.data.themeId || "");
+	const cc = ccThemeXml(theme);
+	if (!cc) {
+		return res.status(422).json({ msg: "This character's style can't be edited here." });
+	}
+	let doc:XmlDocument;
+	try {
+		doc = new XmlDocument(CharModel.charXml(id).toString("utf8").replace(/^\uFEFF/, ""));
+	} catch (e) {
+		return res.status(500).json({ msg: "This character's file couldn't be read." });
+	}
+	const elements = doc.children.filter((c) => c instanceof XmlElement) as XmlElement[];
+	const bodyElement = elements.find((el) =>
+		(el.name == "component" || el.name == "library") && el.attr.type == "bodyshape");
+	const body = bodyElement?.attr.component_id || "";
+	if (!cc.childrenNamed("bodyshape").some((b) => b.attr.id == body && b.attr.enable != "N")) {
+		return res.status(422).json({ msg: "This character's body type wasn't found." });
+	}
+	const colors:Record<string, string> = {};
+	for (const el of elements) {
+		if (el.name != "color" || !el.attr.r) continue;
+		const value = el.val.trim();
+		if (/^0x[0-9a-f]{6}$/i.test(value)) {
+			colors[el.attr.r] = "#" + value.slice(2).toUpperCase();
+		}
+	}
+	const parts:Record<string, string> = {};
+	for (const el of elements) {
+		if ((el.name != "component" && el.name != "library") || !(el.attr.type in PART_LABELS)) continue;
+		if (el.attr.component_id) parts[el.attr.type] = el.attr.component_id;
+	}
+	res.json({
+		id,
+		title: String(row.data.title || "Untitled character"),
+		theme,
+		themeName: CC_THEMES[theme],
+		body,
+		colors,
+		parts,
+	});
+});
+
 group.route("POST", "/api/accessible/cc/save", async (req, res) => {
-	let data:{ theme:string, body:string, title:string, colors:Record<string, string>, parts:Record<string, string> };
+	let data:{ theme:string, body:string, title:string, id?:string, colors:Record<string, string>, parts:Record<string, string> };
 	try {
 		data = JSON.parse(String(req.body.data || ""));
 	} catch (e) {
 		return res.status(400).json({ msg: "Bad request" });
+	}
+	// when an id is given the character is updated instead of copied
+	const editingId = String(data.id || "");
+	let existing:any = null;
+	if (editingId) {
+		existing = Database.get("assets", editingId) as any;
+		if (!/^[\w-]+$/.test(editingId) || !existing || existing.data.type != "char") {
+			return res.status(404).json({ msg: "That character isn't in your characters." });
+		}
 	}
 	const cc = ccThemeXml(data.theme);
 	const shape = cc?.childrenNamed("bodyshape").find((b) => b.attr.id == data.body);
@@ -720,48 +820,179 @@ group.route("POST", "/api/accessible/cc/save", async (req, res) => {
 	const parts = ccParts(cc, shape);
 	const hex = (v:string) => /^#?[0-9a-f]{6}$/i.test(v) ? "0x" + v.replace("#", "").toUpperCase() : null;
 	const attrs = (o:Record<string, string>) => Object.entries(o).map(([k, v]) => ` ${k}="${String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"`).join("");
+	const colors = data.colors ?? {};
+	const chosen = data.parts ?? {};
 
-	const out:string[] = [];
-	const done = new Set<string>();
-	for (const el of def.children) {
-		if (!(el instanceof XmlElement)) continue;
-		if (el.name == "color") {
-			const v = hex(data.colors?.[el.attr.r] ?? "") ?? el.val.trim();
-			out.push(`<color${attrs(el.attr)}>${v}</color>`);
-			continue;
-		}
-		if (el.name == "component" || el.name == "library") {
-			const part = parts.find((p) => p.type == el.attr.type);
-			const want = data.parts?.[el.attr.type];
-			done.add(el.attr.type);
-			if (part && want !== undefined) {
-				if (want == "" && !part.required) continue;
-				if (part.options.includes(want)) {
-					out.push(`<${el.name}${attrs({ ...el.attr, component_id: want })}/>`);
-					continue;
+	/*
+	when a character is edited, keep it as it was wherever this creator has no
+	say: its header (scale, head position), part positions, extra decorations and
+	anything else in its file. only a change of style or body type rebuilds from
+	defaults, because the old parts and positions may not fit the new one.
+	*/
+	let existingRoot:XmlDocument | null = null;
+	if (editingId && existing.data.themeId == data.theme) {
+		let savedXml:string | null = null;
+		try {
+			savedXml = CharModel.charXml(editingId).toString("utf8").replace(/^\uFEFF/, "");
+		} catch (e) {}
+		if (savedXml) {
+			let doc:XmlDocument;
+			try {
+				doc = new XmlDocument(savedXml);
+			} catch (e) {
+				return res.status(422).json({ msg: "This character's file couldn't be read." });
+			}
+			// XmlDocument is the <cc_char> element itself
+			if (doc.name != "cc_char") {
+				return res.status(422).json({ msg: "This character's file couldn't be read." });
+			}
+			let oldBody = "";
+			for (const el of doc.children) {
+				if (el instanceof XmlElement && (el.name == "component" || el.name == "library") && el.attr.type == "bodyshape") {
+					oldBody = el.attr.component_id || "";
+					break;
 				}
 			}
-			out.push(`<${el.name}${attrs(el.attr)}/>`);
-			continue;
+			// a different body type gets rebuilt from its own default: part
+			// positions and extras drawn for the old body don't fit the new one
+			if (oldBody == data.body) existingRoot = doc;
 		}
-		out.push(el.toString({ compressed: true }));
 	}
-	// optional parts the default character doesn't have (glasses, beard...)
-	for (const p of parts) {
-		const want = data.parts?.[p.type];
-		if (done.has(p.type) || !want || !p.options.includes(want)) continue;
-		out.push(`<${p.kind}${attrs({
-			type: p.type, component_id: want, theme_id: data.theme,
-			x: "0", y: "0", xscale: "1", yscale: "1", offset: "0", rotation: "0",
-			// face markings can be added more than once, so each one needs its
-			// own id, like in stock characters (without it the player skips them)
-			...(p.type == "facedecoration" ? { id: `ID${Math.floor(1000 + Math.random() * 9000)}` } : { gobucks: "0", gopoints: "0" }),
-		})}/>`);
+
+	let xml:string;
+	if (existingRoot) {
+		const root = existingRoot;
+		const out:string[] = [];
+		const colorDone = new Set<string>();
+		const partDone = new Set<string>();
+		// the editor showed the last element of each part type
+		const lastPart = new Map<string, number>();
+		root.children.forEach((el, i) => {
+			if (el instanceof XmlElement && (el.name == "component" || el.name == "library") && el.attr.type in PART_LABELS) {
+				lastPart.set(el.attr.type, i);
+			}
+		});
+		let bodies = 0;
+		root.children.forEach((el, i) => {
+			if (!(el instanceof XmlElement)) {
+				out.push(el.toString({ compressed: true }));
+				return;
+			}
+			if (el.name == "color" && el.attr.r) {
+				const v = hex(colors[el.attr.r] ?? "");
+				if (v) {
+					out.push(`<color${attrs(el.attr)}>${v}</color>`);
+					colorDone.add(el.attr.r);
+				} else {
+					out.push(el.toString({ compressed: true }));
+				}
+				return;
+			}
+			if ((el.name == "component" || el.name == "library") && el.attr.type) {
+				const type = el.attr.type;
+				if (type == "bodyshape") {
+					out.push(`<${el.name}${attrs({ ...el.attr, component_id: data.body })}/>`);
+					bodies++;
+					return;
+				}
+				const part = parts.find((p) => p.type == type);
+				if (!part) {
+					out.push(el.toString({ compressed: true }));
+					return;
+				}
+				const want = chosen[type];
+				partDone.add(type);
+				if (want === undefined) {
+					out.push(el.toString({ compressed: true }));
+					return;
+				}
+				// "None" removes every one of an optional part; otherwise only the
+				// last one is the one the editor showed, so leave extras alone
+				if (want == "" && !part.required) return;
+				if (!part.options.includes(want)) {
+					out.push(el.toString({ compressed: true }));
+					return;
+				}
+				if (lastPart.get(type) != i) {
+					out.push(el.toString({ compressed: true }));
+					return;
+				}
+				out.push(`<${el.name}${attrs({ ...el.attr, component_id: want })}/>`);
+				return;
+			}
+			out.push(el.toString({ compressed: true }));
+		});
+		// colours and parts the character didn't have yet
+		for (const c of def.childrenNamed("color")) {
+			const v = hex(colors[c.attr.r] ?? "");
+			if (colorDone.has(c.attr.r) || !v) continue;
+			out.push(`<color${attrs(c.attr)}>${v}</color>`);
+			colorDone.add(c.attr.r);
+		}
+		for (const p of parts) {
+			const want = chosen[p.type];
+			if (partDone.has(p.type) || !want || !p.options.includes(want)) continue;
+			const template = def.children.find((el) => el instanceof XmlElement &&
+				(el.name == "component" || el.name == "library") && el.attr.type == p.type);
+			if (template instanceof XmlElement) {
+				out.push(`<${template.name}${attrs({ ...template.attr, component_id: want })}/>`);
+			} else {
+				out.push(`<${p.kind}${attrs({
+					type: p.type, component_id: want, theme_id: data.theme,
+					x: "0", y: "0", xscale: "1", yscale: "1", offset: "0", rotation: "0",
+					// face markings can be added more than once, so each one needs its
+					// own id, like in stock characters (without it the player skips them)
+					...(p.type == "facedecoration" ? { id: `ID${Math.floor(1000 + Math.random() * 9000)}` } : { gobucks: "0", gopoints: "0" }),
+				})}/>`);
+			}
+		}
+		if (!bodies) {
+			return res.status(422).json({ msg: "This character's body type wasn't found." });
+		}
+		xml = `<${root.name}${attrs(root.attr)}>${out.join("")}</${root.name}>`;
+	} else {
+		const out:string[] = [];
+		const done = new Set<string>();
+		for (const el of def.children) {
+			if (!(el instanceof XmlElement)) continue;
+			if (el.name == "color") {
+				const v = hex(colors[el.attr.r] ?? "") ?? el.val.trim();
+				out.push(`<color${attrs(el.attr)}>${v}</color>`);
+				continue;
+			}
+			if (el.name == "component" || el.name == "library") {
+				const part = parts.find((p) => p.type == el.attr.type);
+				const want = chosen[el.attr.type];
+				done.add(el.attr.type);
+				if (part && want !== undefined) {
+					if (want == "" && !part.required) continue;
+					if (part.options.includes(want)) {
+						out.push(`<${el.name}${attrs({ ...el.attr, component_id: want })}/>`);
+						continue;
+					}
+				}
+				out.push(`<${el.name}${attrs(el.attr)}/>`);
+				continue;
+			}
+			out.push(el.toString({ compressed: true }));
+		}
+		// optional parts the default character doesn't have (glasses, beard...)
+		for (const p of parts) {
+			const want = chosen[p.type];
+			if (done.has(p.type) || !want || !p.options.includes(want)) continue;
+			out.push(`<${p.kind}${attrs({
+				type: p.type, component_id: want, theme_id: data.theme,
+				x: "0", y: "0", xscale: "1", yscale: "1", offset: "0", rotation: "0",
+				// face markings can be added more than once, so each one needs its
+				// own id, like in stock characters (without it the player skips them)
+				...(p.type == "facedecoration" ? { id: `ID${Math.floor(1000 + Math.random() * 9000)}` } : { gobucks: "0", gopoints: "0" }),
+			})}/>`);
+		}
+		// (the older "skeleton" styles use a plain header, like their stock characters)
+		const head = CharModel.isSkeleton(data.theme) ? "<cc_char>" :
+			'<cc_char xscale="1" yscale="1" hxscale="1" hyscale="1" headdx="0" headdy="0" version="2.0">';
+		xml = `${head}${out.join("")}</cc_char>`;
 	}
-	// (the older "skeleton" styles use a plain header, like their stock characters)
-	const head = CharModel.isSkeleton(data.theme) ? "<cc_char>" :
-		'<cc_char xscale="1" yscale="1" hxscale="1" hyscale="1" headdx="0" headdy="0" version="2.0">';
-	const xml = `${head}${out.join("")}</cc_char>`;
 	try {
 		new XmlDocument(xml);
 	} catch (e) {
@@ -769,26 +1000,39 @@ group.route("POST", "/api/accessible/cc/save", async (req, res) => {
 	}
 
 	// a simple picture for the character list (the flash creator draws a
-	// real one; this one shows the skin, hair and clothes colours)
-	const col = (slot:string, fallback:string) => (hex(data.colors?.[slot] ?? "") ?? def.childrenNamed("color").find((c) => c.attr.r == slot)?.val.trim() ?? fallback).replace(/^0x/i, "#");
-	const initial = title.charAt(0).toUpperCase().replace(/[<&>"]/g, "");
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
-		<rect width="200" height="200" fill="#f0eef6"/>
-		<rect x="45" y="128" width="110" height="72" rx="30" fill="${col("ccUpperMain", "#3366AA")}"/>
-		<circle cx="100" cy="82" r="48" fill="${col("ccSkinColor", "#FFCE95")}"/>
-		<path d="M52 78 Q100 10 148 78 Q130 48 100 46 Q70 48 52 78 Z" fill="${col("ccHairMajor", "#663300")}"/>
-		<text x="100" y="196" font-family="Arial" font-size="20" text-anchor="middle" fill="#333">${initial}</text>
-	</svg>`;
-	let thumb:Buffer;
-	try {
-		thumb = await sharp(Buffer.from(svg)).png().toBuffer();
-	} catch (e) {
-		thumb = Buffer.alloc(0);
+	// real one). an existing character keeps its own picture when it's edited
+	// without changing what it's built from, so a character made in the flash
+	// creator doesn't lose its drawing
+	const keepThumb = !!existingRoot &&
+		fs.existsSync(path.join(CharModel.folder, `${editingId}.png`));
+	let thumb:Buffer = Buffer.alloc(0);
+	if (!keepThumb) {
+		const col = (slot:string, fallback:string) => (hex(colors[slot] ?? "") ?? def.childrenNamed("color").find((c) => c.attr.r == slot)?.val.trim() ?? fallback).replace(/^0x/i, "#");
+		const initial = title.charAt(0).toUpperCase().replace(/[<&>"]/g, "");
+		const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200">
+			<rect width="200" height="200" fill="#f0eef6"/>
+			<rect x="45" y="128" width="110" height="72" rx="30" fill="${col("ccUpperMain", "#3366AA")}"/>
+			<circle cx="100" cy="82" r="48" fill="${col("ccSkinColor", "#FFCE95")}"/>
+			<path d="M52 78 Q100 10 148 78 Q130 48 100 46 Q70 48 52 78 Z" fill="${col("ccHairMajor", "#663300")}"/>
+			<text x="100" y="196" font-family="Arial" font-size="20" text-anchor="middle" fill="#333">${initial}</text>
+		</svg>`;
+		try {
+			thumb = await sharp(Buffer.from(svg)).png().toBuffer();
+		} catch (e) {}
 	}
 	const meta = { type: "char", subtype: "0", title, themeId: data.theme } as any;
-	const id = CharModel.save(Buffer.from(xml, "utf8"), meta);
+	const xmlBuffer = Buffer.from(xml, "utf8");
+	let id:string;
+	if (editingId) {
+		if (!CharModel.update(editingId, xmlBuffer, meta)) {
+			return res.status(404).json({ msg: "That character isn't in your characters." });
+		}
+		id = editingId;
+	} else {
+		id = CharModel.save(xmlBuffer, meta);
+	}
 	if (thumb.length) CharModel.saveThumb(id, thumb);
-	res.json({ id, title });
+	res.json({ id, title, updated: !!editingId });
 });
 
 export default group;

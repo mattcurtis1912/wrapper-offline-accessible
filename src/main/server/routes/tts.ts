@@ -4,6 +4,7 @@ import httpz from "@octanuary/httpz";
 import tempfile from "tempfile";
 import mp3Duration from "mp3-duration";
 import processVoice from "../models/tts";
+import { sapiVoiceLabel } from "../utils/sapi";
 import info from "../data/voices.json";
 import { Readable } from "stream";
 
@@ -53,14 +54,18 @@ group.route("POST", "/goapi/convertTextToSoundAsset/", async (req, res) => {
 
 		writeStream.on("close", async () => {
 			const duration = await mp3Duration(filepath) * 1e3;
+			// voices.json has the online voices; SAPI voices come from this computer
+			const desc = voices[voice]?.desc ?? await sapiVoiceLabel(voice) ?? voice;
 			const meta:Partial<Asset> = {
 				duration,
 				type: "sound",
 				subtype: "tts",
-				title: `[${voices[voice].desc}] ${text}`
+				title: `[${desc}] ${text}`
 			};
 			const id = await AssetModel.save(filepath, "mp3", meta);
-			res.end(`0<response><asset><id>${id}</id><enc_asset_id>${id}</enc_asset_id><type>sound</type><subtype>tts</subtype><title>${meta.title}</title><published>0</published><tags></tags><duration>${meta.duration}</duration><downloadtype>progressive</downloadtype><file>${id}</file></asset></response>`);
+			// voice names can contain characters that would break the xml
+			const xmlTitle = String(meta.title).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+			res.end(`0<response><asset><id>${id}</id><enc_asset_id>${id}</enc_asset_id><type>sound</type><subtype>tts</subtype><title>${xmlTitle}</title><published>0</published><tags></tags><duration>${meta.duration}</duration><downloadtype>progressive</downloadtype><file>${id}</file></asset></response>`);
 		});
 	}).catch((e:Error) => {
 		console.error("Error generating TTS:", e);

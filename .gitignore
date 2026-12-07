@@ -95,6 +95,7 @@ typings/
 # Nuxt.js build / generate output
 .nuxt
 dist
+wrapper-offline-win32-x64/
 
 # Gatsby files
 .cache/
