@@ -310,10 +310,17 @@ group.route("GET", "/api/accessible/voices", async (req, res) => {
 	const sapi = await getSapiVoices();
 	for (const [engineId, sapiVoices] of [["sapi5", sapi.sapi5], ["sapi4", sapi.sapi4]] as const) {
 		if (!sapiVoices.length) continue;
+		// SAPI 4 voices are tested in the background. a voice that can't make
+		// audio is marked instead of hidden, so the engine and its working
+		// voices stay available. "checking" says how many are still untested
+		// (SAPI 5 voices are listed by Windows itself, so there's nothing to test)
+		const checking = engineId == "sapi4" ?
+			sapiVoices.filter((v) => v.working === undefined).length : 0;
 		list.push({
 			id: engineId,
 			name: engineId == "sapi5" ? "SAPI 5 (Windows)" : "SAPI 4 (Windows)",
 			working: true,
+			checking,
 			voices: sapiVoices.map((v) => ({
 				id: v.id,
 				name: v.name,
@@ -321,6 +328,7 @@ group.route("GET", "/api/accessible/voices", async (req, res) => {
 				languageName: v.languageName,
 				gender: v.gender,
 				country: v.country,
+				working: v.working,
 			})),
 		});
 	}
