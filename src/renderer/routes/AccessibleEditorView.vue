@@ -158,6 +158,9 @@ import {
 	type ActPart,
 	type ActStep,
 	type EditSound,
+	type MoveStep,
+	type PauseStep,
+	type SpeakStep,
 	type Step,
 	buildXml,
 	continueEditScene,
@@ -563,6 +566,7 @@ function removeCharacter(c:Character) {
 	if (!s) return;
 	const used = s.steps.some((st) => stepChars(st).includes(c.id));
 	if (used && !confirm(`${charName(c.charId)} has lines, moves or actions in this scene. Remove the character and those steps?`)) return;
+	if (editingStep.value != null) resetStepForm();
 	s.steps = s.steps.filter((st) => !stepChars(st).includes(c.id));
 	s.setup.characters = s.setup.characters.filter((x) => x !== c);
 	announce(`${charName(c.charId)} removed from the scene`);
@@ -607,8 +611,42 @@ const moveTo = ref<PositionId>("right");
 const moveSeconds = ref(2);
 const pauseSeconds = ref(1);
 
+/*
+ the visible count is only a note for sighted users: a changing description
+ makes screen readers read the whole thing again on every character typed,
+ so the limit is in the label and the count is said only when it gets low
+*/
+let lastCharactersLeft = -1;
+watch(lineText, (text) => {
+	const left = 180 - text.length;
+	if (left > 20) {
+		lastCharactersLeft = -1;
+		return;
+	}
+	if (left != 0 && left != 10 && left != 20) return;
+	if (left == lastCharactersLeft) return;
+	lastCharactersLeft = left;
+	announce(left == 0 ? "No characters left." : `${left} characters left.`);
+});
+
 const stepBusy = ref(false);
 const stepError = ref("");
+/** the step being changed, or null when the form adds a new one */
+const editingStep = ref<number | null>(null);
+/** the voice the changed line started with, to tell a real change from a fallback */
+const editVoice = ref("");
+/** a working copy of an act step's parts while it's being changed */
+const actPartDrafts = ref<{ charRef:string, action:string, expression:string, stays:boolean, end:string, endPos:PositionId, endProp:string }[]>([]);
+const stepFormEl = ref<HTMLFieldSetElement | null>(null);
+
+/** the parts of an act step being changed, or null when it isn't one */
+const editingActParts = computed(() => {
+	const s = scene.value;
+	const i = editingStep.value;
+	if (!s || i == null) return null;
+	const step = s.steps[i];
+	return step && step.kind == "act" ? actPartDrafts.value : null;
+});
 
 /* ---------- recorded and uploaded voices ---------- */
 
@@ -724,7 +762,7 @@ async function finishRecording() {
 		if (recorded) URL.revokeObjectURL(recorded.url);
 		recorded = { blob: wav.blob, url: URL.createObjectURL(wav.blob) };
 		recordedMs.value = wav.ms;
-		announce(`Recorded ${lengthText(wav.ms)}. You can listen to it, record again, or add the line.`);
+		announce(`Recorded ${lengthText(wav.ms)}. You can listen to it, record again, or ${editingStep.value != null ? "save the change" : "add the line"}.`);
 	} catch (e) {
 		stepError.value = "The recording couldn't be read: " + (e as Error).message;
 		announce(stepError.value, true);
@@ -838,7 +876,8 @@ watch(engineId, (id) => {
 	try { localStorage.setItem("a11yEditorEngine", id); } catch (e) {}
 	const e = engines.value.find((e) => e.id == id);
 	if (e && !e.voices.some((v) => v.id == voiceId.value)) {
-		voiceId.value = e.voices[0]?.id ?? "";
+		// prefer a voice that's known to work; the first one may have failed its check
+		voiceId.value = firstUsableVoice(e.voices)?.id ?? e.voices[0]?.id ?? "";
 	}
 	if (e && !e.working) {
 		announce(`${e.name} voices don't work in this version of Wrapper: Offline yet`, true);
@@ -847,6 +886,61 @@ watch(engineId, (id) => {
 watch(voiceId, (id) => {
 	try { localStorage.setItem("a11yEditorVoice", id); } catch (e) {}
 });
+
+/** why the chosen voice can't be used, if it's known not to work */
+function unusableVoiceError(): string {
+	const v = engine.value?.voices.find((v) => v.id == voiceId.value);
+	return v?.working === false ?
+		`${v.name} can't make audio on this computer. Choose another voice.` : "";
+}
+
+let engineRefreshTimer = 0;
+let engineRefreshTries = 0;
+
+function firstUsableVoice(voices:Engine["voices"]) {
+	return voices.find((v) => v.working !== false);
+}
+
+/**
+ * takes a new voice list, keeping the chosen engine and voice. SAPI 4 voices
+ * are checked after the list has loaded, so this runs again as their results
+ * come in: a voice that turns out not to work is marked, not hidden, and the
+ * choice moves to a voice that does work
+ */
+function applyEngines(list:Engine[]) {
+	engines.value = list;
+	const chosenEngine = list.find((e) => e.id == engineId.value);
+	if (chosenEngine) {
+		if (!chosenEngine.voices.some((v) => v.id == voiceId.value)) {
+			voiceId.value = firstUsableVoice(chosenEngine.voices)?.id ?? chosenEngine.voices[0]?.id ?? "";
+		}
+		const chosenVoice = chosenEngine.voices.find((v) => v.id == voiceId.value);
+		if (chosenVoice?.working === false) {
+			const usable = firstUsableVoice(chosenEngine.voices);
+			if (usable && usable.id != chosenVoice.id) {
+				voiceId.value = usable.id;
+				announce(`${chosenVoice.name} can't make audio on this computer, so ${usable.name} is chosen instead.`);
+			}
+		}
+	}
+	scheduleEngineRefresh();
+}
+
+/** asks for the voice list again while SAPI 4 voices are still being checked */
+function scheduleEngineRefresh() {
+	if (engineRefreshTimer || engineRefreshTries >= 80) return;
+	if (!engines.value.some((e) => (e.checking ?? 0) > 0)) return;
+	const delay = 1000 + Math.min(engineRefreshTries, 5) * 500;
+	engineRefreshTries++;
+	engineRefreshTimer = window.setTimeout(async () => {
+		engineRefreshTimer = 0;
+		try {
+			applyEngines(await getEngines(true));
+		} catch (e) {
+			scheduleEngineRefresh();
+		}
+	}, delay);
+}
 
 const sceneChars = computed(() => scene.value?.setup.characters ?? []);
 // keep the step form's character valid as characters are added and removed
@@ -1097,6 +1191,12 @@ function play(url:string) {
 
 async function listenToVoice() {
 	if (stepBusy.value) return;
+	const problem = unusableVoiceError();
+	if (problem) {
+		stepError.value = problem;
+		announce(problem, true);
+		return;
+	}
 	const text = lineText.value.trim() || "Hello! This is how I sound.";
 	stepBusy.value = true;
 	stepError.value = "";
@@ -1116,6 +1216,10 @@ async function addStep() {
 	const s = scene.value;
 	const m = em.value;
 	if (!s || !m || stepBusy.value) return;
+	if (editingStep.value != null) {
+		await saveStepEdit();
+		return;
+	}
 	stepError.value = "";
 	if (newStepKind.value == "pause") {
 		needSteps(s);
@@ -1165,6 +1269,14 @@ async function addStep() {
 		stepError.value = problem;
 		announce(problem, true);
 		return;
+	}
+	if (src == "tts") {
+		const voiceProblem = unusableVoiceError();
+		if (voiceProblem) {
+			stepError.value = voiceProblem;
+			announce(voiceProblem, true);
+			return;
+		}
 	}
 	stepBusy.value = true;
 	announce(src == "tts" ? "Making the voice recording" : src == "mic" ? "Saving the recording" : "Adding the line");
@@ -1235,14 +1347,292 @@ function moveStep(i:number, dir:-1 | 1) {
 		return;
 	}
 	[s.steps[i], s.steps[j]] = [s.steps[j], s.steps[i]];
+	if (editingStep.value == i) editingStep.value = j;
+	else if (editingStep.value == j) editingStep.value = i;
 	announce(`Step moved to position ${j + 1}`);
 }
 function deleteStep(i:number) {
 	const s = scene.value;
 	if (!s) return;
+	if (editingStep.value == i) resetStepForm();
+	else if (editingStep.value != null && editingStep.value > i) editingStep.value--;
 	s.steps.splice(i, 1);
 	announce(`Step ${i + 1} deleted`);
 }
+
+/* ---------- changing a step ---------- */
+
+function partCharId(ref:string): string {
+	return sceneChars.value.find((c) => c.id == ref)?.charId ?? "";
+}
+
+/** closes the change form without saving */
+function resetStepForm() {
+	editingStep.value = null;
+	actPartDrafts.value = [];
+	stepError.value = "";
+	// the form goes back to adding a step, so don't leave the changed line in it
+	lineText.value = "";
+	editVoice.value = "";
+	// a recording or audio file made for the step being changed isn't needed
+	// by the add form; it's uploaded when the change is saved
+	if (recorded) {
+		URL.revokeObjectURL(recorded.url);
+		recorded = null;
+	}
+	recordedMs.value = 0;
+	voiceClip.value = "";
+}
+
+/** fills the add-step form with an existing step's settings */
+function editStep(i:number) {
+	const s = scene.value;
+	if (!s || stepBusy.value) return;
+	const st = s.steps[i];
+	if (!st) return;
+	resetStepForm();
+	editingStep.value = i;
+	newStepKind.value = st.kind;
+	if (st.kind == "speak") {
+		stepChar.value = sceneChars.value.some((c) => c.id == st.line.charRef) ?
+			st.line.charRef : sceneChars.value[0]?.id ?? "";
+		lineSource.value = st.line.source ?? "tts";
+		voiceClip.value = lineSource.value == "file" ? st.line.file : "";
+		lineText.value = st.line.text;
+		lineVolume.value = nearestVolume(st.line.vol);
+		lineExpression.value = st.expression === undefined ? "__keep" : st.expression === null ? "__auto" : st.expression;
+		lineAction.value = st.action ?? "__keep";
+		if (st.line.voice && lineSource.value == "tts") {
+			const owner = engines.value.find((e) => e.voices.some((v) => v.id == st.line.voice));
+			if (owner) {
+				engineId.value = owner.id;
+				voiceId.value = st.line.voice;
+			}
+		}
+		// if the old voice isn't installed any more the form keeps its current
+		// choice; remembering it means an untouched voice isn't replaced on save
+		editVoice.value = voiceId.value;
+	} else if (st.kind == "move") {
+		stepChar.value = sceneChars.value.some((c) => c.id == st.charRef) ?
+			st.charRef : sceneChars.value[0]?.id ?? "";
+		moveMode.value = st.mode;
+		moveTo.value = nearestPosition(st.toX);
+		moveSeconds.value = Math.round(st.frames / FPS * 10) / 10;
+	} else if (st.kind == "pause") {
+		pauseSeconds.value = Math.round(st.frames / FPS * 10) / 10;
+	} else {
+		actPartDrafts.value = st.who.map((part) => {
+			// an interaction's target may have been knocked to a position or a prop
+			const prop = part.moveTo ? s.setup.props.find((p) => Math.abs(Number(p.x) - part.moveTo!.x) < 0.5) : undefined;
+			return {
+				charRef: part.charRef,
+				action: part.action ?? "__keep",
+				expression: part.expression === undefined ? "__keep" : part.expression === null ? "__auto" : part.expression,
+				stays: part.stays,
+				end: part.moveTo ? (prop ? "prop" : "pos") : "stay",
+				endPos: nearestPosition(part.moveTo?.x ?? 0),
+				endProp: prop?.id ?? "",
+			};
+		});
+		actSeconds.value = Math.round(st.frames / FPS * 10) / 10;
+	}
+	announce(`Changing step ${i + 1}: ${describeStep(s, st)} Change the settings below, then press Save changes.`);
+	nextTick(() => {
+		stepFormEl.value?.focus();
+	});
+}
+
+/** leaves the change form and puts the form back to adding a step */
+function cancelStepEdit() {
+	if (editingStep.value == null) return;
+	resetStepForm();
+	lineText.value = "";
+	announce("Stopped changing the step");
+	nextTick(() => document.getElementById("step_form")?.focus());
+}
+
+/** puts a changed step back in the list, where the old one was */
+function finishStepEdit(s:EditScene, old:Step, step:Step) {
+	const at = s.steps.indexOf(old);
+	if (at == -1) {
+		resetStepForm();
+		announce("That step isn't there any more", true);
+		return;
+	}
+	s.steps.splice(at, 1, step);
+	resetStepForm();
+	announce(`Step ${at + 1} changed: ${describeStep(s, step)}`);
+	nextTick(() => document.getElementById(`step_item_${at}`)?.focus());
+}
+
+/** saves a spoken line that was loaded with the Change button */
+async function saveSpeakEdit(s:EditScene, old:SpeakStep) {
+	const c = sceneChars.value.find((x) => x.id == stepChar.value);
+	if (!c) {
+		announce("Choose the character who says the line", true);
+		return;
+	}
+	const src = lineSource.value;
+	const text = lineText.value.trim();
+	if (src == "tts" && !text) {
+		stepError.value = "Type what the character says first.";
+		announce(stepError.value, true);
+		return;
+	}
+	if (src == "tts") {
+		const problem = unusableVoiceError();
+		if (problem) {
+			stepError.value = problem;
+			announce(problem, true);
+			return;
+		}
+	}
+	stepBusy.value = true;
+	stepError.value = "";
+	announce("Saving the changed line");
+	try {
+		let file = old.line.file;
+		let frames = old.line.frames;
+		const voiceChanged = voiceId.value != editVoice.value;
+		// keep a voice that isn't installed any more when the line itself (and
+		// the chosen voice) wasn't changed; otherwise use the chosen voice
+		const lineVoice = src != "tts" ? "" :
+			!voiceChanged && text == old.line.text && old.line.voice ? old.line.voice : voiceId.value;
+		// only make a new recording when the words or the voice changed; a
+		// change of volume, expression or action keeps the recording
+		if (src == "tts" && ((old.line.source ?? "tts") != "tts" || text != old.line.text || voiceChanged)) {
+			const spoken = await makeSpeech(voiceId.value, text);
+			file = spoken.file;
+			frames = msToFrames(spoken.durationMs);
+		} else if (src == "mic" && recorded) {
+			// a new recording replaces the old one
+			const recording = new File([recorded.blob], "recording.wav", { type: "audio/wav" });
+			const saved = await uploadSound(recording, text ? text.slice(0, 60) : `${charName(c.charId)} recording`, "voiceover");
+			soundCatalog.value = [...soundCatalog.value, saved];
+			const ms = saved.durationMs || recordedMs.value;
+			if (!ms) throw new Error("The length of that recording couldn't be worked out. Record it again.");
+			file = saved.file;
+			frames = msToFrames(ms);
+		} else if (src == "file" && voiceClip.value && voiceClip.value != old.line.file) {
+			// a newly chosen audio file replaces the old one
+			const clip = catalogSound(voiceClip.value);
+			if (!clip?.durationMs) throw new Error("The length of that audio couldn't be worked out. Try uploading it again, or as an MP3 or WAV file.");
+			file = voiceClip.value;
+			frames = msToFrames(clip.durationMs);
+		}
+		const line = {
+			id: old.line.id,
+			charRef: c.id,
+			text,
+			voice: lineVoice,
+			...(src == "tts" ? {} : { source: src }),
+			file,
+			frames,
+			vol: String(lineVolume.value),
+			track: old.line.track,
+		};
+		const step:SpeakStep = { kind: "speak", line };
+		if (lineExpression.value != "__keep") step.expression = lineExpression.value == "__auto" ? null : lineExpression.value;
+		if (lineAction.value != "__keep") step.action = lineAction.value;
+		// per-line options need a scene made of steps
+		if (lineExpression.value != "__keep" || lineAction.value != "__keep") needSteps(s);
+		finishStepEdit(s, old, step);
+	} catch (e) {
+		stepError.value = (e as Error).message;
+		announce(stepError.value, true);
+	} finally {
+		stepBusy.value = false;
+	}
+}
+
+/** saves the step that's being changed */
+async function saveStepEdit() {
+	const s = scene.value;
+	const m = em.value;
+	const i = editingStep.value;
+	if (!s || !m || i == null) return;
+	const old = s.steps[i];
+	if (!old) {
+		resetStepForm();
+		announce("That step isn't there any more", true);
+		return;
+	}
+	stepError.value = "";
+	if (old.kind == "speak") {
+		await saveSpeakEdit(s, old);
+		return;
+	}
+	if (old.kind == "move") {
+		const c = sceneChars.value.find((x) => x.id == stepChar.value);
+		if (!c) {
+			announce("Choose the character who moves", true);
+			return;
+		}
+		needSteps(s);
+		const start = stateBeforeStep(s, s.steps.indexOf(old)).find((x) => x.id == c.id);
+		const step:MoveStep = {
+			kind: "move",
+			charRef: c.id,
+			mode: moveMode.value,
+			toX: positionX(moveTo.value),
+			toY: start?.y ?? c.y,
+			frames: Math.max(1, Math.round(moveSeconds.value * FPS)),
+		};
+		finishStepEdit(s, old, step);
+		return;
+	}
+	if (old.kind == "pause") {
+		const step:PauseStep = { kind: "pause", frames: Math.max(1, Math.round(pauseSeconds.value * FPS)) };
+		finishStepEdit(s, old, step);
+		return;
+	}
+	// an action, or two characters interacting
+	if (!actPartDrafts.value.length) {
+		announce("That step has no characters to change", true);
+		return;
+	}
+	const before = stateBeforeStep(s, s.steps.indexOf(old));
+	for (const draft of actPartDrafts.value) {
+		if (draft.end == "prop" && !s.setup.props.some((p) => p.id == draft.endProp)) {
+			announce("Choose the prop they end up in.", true);
+			return;
+		}
+	}
+	const step:ActStep = {
+		kind: "act",
+		who: actPartDrafts.value.map((draft, pi) => {
+			const oldPart = old.who[pi];
+			const part:ActPart = { charRef: draft.charRef, stays: draft.stays };
+			if (draft.action != "__keep") part.action = draft.action;
+			if (draft.expression != "__keep") part.expression = draft.expression == "__auto" ? null : draft.expression;
+			// the way they face is kept as it was
+			if (oldPart?.face) part.face = oldPart.face;
+			if (draft.end == "pos" || draft.end == "prop") {
+				let x = positionX(draft.endPos);
+				if (draft.end == "prop") {
+					const prop = s.setup.props.find((p) => p.id == draft.endProp);
+					if (prop) x = Number(prop.x);
+				}
+				const start = before.find((c) => c.id == draft.charRef);
+				part.moveTo = { x, y: oldPart?.moveTo?.y ?? start?.y ?? 0 };
+			}
+			return part;
+		}),
+		frames: Math.max(1, Math.round(actSeconds.value * FPS)),
+	};
+	finishStepEdit(s, old, step);
+}
+
+/** the form's save button: change the step being changed, or add a new one */
+async function submitStep() {
+	if (stepBusy.value) return;
+	if (editingStep.value != null) await saveStepEdit();
+	else await addStep();
+}
+
+// a different scene has its own steps
+watch(selectedScene, () => resetStepForm());
+
 function playStep(step:Step) {
 	if (step.kind == "speak") {
 		play(soundUrl(step.line.file));
@@ -1795,6 +2185,7 @@ onMounted(async () => {
 	document.addEventListener("keydown", keydown);
 	try {
 		engines.value = await getEngines();
+		scheduleEngineRefresh();
 	} catch (e) {
 		announce("Couldn't load the list of voices", true);
 	}
@@ -1811,6 +2202,7 @@ onMounted(async () => {
 onUnmounted(() => {
 	document.removeEventListener("keydown", keydown);
 	previewAudio?.pause();
+	window.clearTimeout(engineRefreshTimer);
 });
 </script>
 
@@ -2047,7 +2439,7 @@ onUnmounted(() => {
 				<h3>What happens, in order</h3>
 				<p v-if="scene.steps.length == 0" class="note">Nothing happens yet. Add a line, a movement or a pause below.</p>
 				<ol v-else class="list" aria-label="Steps">
-					<li v-for="(st, i) in scene.steps" :key="i">
+					<li v-for="(st, i) in scene.steps" :key="i" :id="`step_item_${i}`" tabindex="-1">
 						{{ describeStep(scene, st) }}
 						<span class="small_btns">
 							<Button v-if="st.kind == 'speak'" @click="playStep(st)" :aria-label="`Play step ${i + 1}`">Play</Button>
@@ -2057,6 +2449,7 @@ onUnmounted(() => {
 									<option v-for="v in VOLUMES" :key="v" :value="v">{{ Math.round(v * 100) }}%</option>
 								</select>
 							</template>
+							<Button @click="editStep(i)" :aria-label="`Change step ${i + 1}`">Change</Button>
 							<Button @click="moveStep(i, -1)" :aria-label="`Move step ${i + 1} earlier`">Earlier</Button>
 							<Button @click="moveStep(i, 1)" :aria-label="`Move step ${i + 1} later`">Later</Button>
 							<Button @click="deleteStep(i)" :aria-label="`Delete step ${i + 1}`">Delete</Button>
@@ -2064,11 +2457,12 @@ onUnmounted(() => {
 					</li>
 				</ol>
 
-				<fieldset>
-					<legend>Add a step</legend>
+				<fieldset id="step_form" ref="stepFormEl" tabindex="-1">
+					<legend>{{ editingStep != null ? `Change step ${editingStep + 1}` : "Add a step" }}</legend>
+					<p v-if="editingStep != null" class="note">Change the settings for this step, then press Save changes. The kind of step and the way a line was made can't be changed here: delete the step and add a new one for that.</p>
 					<div class="field">
 						<label for="step_kind">Kind of step</label>
-						<select id="step_kind" v-model="newStepKind">
+						<select id="step_kind" v-model="newStepKind" :disabled="editingStep != null">
 							<option value="speak">A character says a line</option>
 							<option value="act">A character does an action, without talking</option>
 							<option value="interact">Two characters interact, for example a push or a hug</option>
@@ -2076,7 +2470,7 @@ onUnmounted(() => {
 							<option value="pause">A pause</option>
 						</select>
 					</div>
-					<div class="field" v-if="newStepKind != 'pause'">
+					<div class="field" v-if="newStepKind != 'pause' && !editingActParts">
 						<label for="step_char">{{ newStepKind == 'interact' ? "Who does it" : "Character" }}</label>
 						<select id="step_char" v-model="stepChar">
 							<option v-if="sceneChars.length == 0" value="" disabled>Add a character to the scene first</option>
@@ -2087,16 +2481,16 @@ onUnmounted(() => {
 					<template v-if="newStepKind == 'speak'">
 						<div class="field">
 							<label for="line_source">How they say it</label>
-							<select id="line_source" v-model="lineSource">
+							<select id="line_source" v-model="lineSource" :disabled="editingStep != null">
 								<option value="tts">A text-to-speech voice</option>
 								<option value="mic">Record it with my microphone</option>
 								<option value="file">An audio file, for example from another text-to-speech site</option>
 							</select>
 						</div>
 						<div class="field">
-							<label for="line_text">{{ lineSource == 'tts' ? "What they say" : "What they say (optional, used when describing the video)" }}</label>
-							<textarea id="line_text" v-model="lineText" maxlength="180" aria-describedby="line_count"></textarea>
-							<span id="line_count" class="note">{{ 180 - lineText.length }} characters left.</span>
+							<label for="line_text">{{ lineSource == 'tts' ? "What they say, up to 180 characters" : "What they say (optional, used when describing the video)" }}</label>
+							<textarea id="line_text" v-model="lineText" maxlength="180"></textarea>
+							<span id="line_count" class="note" aria-hidden="true">{{ 180 - lineText.length }} characters left.</span>
 						</div>
 						<div class="field" v-if="lineSource == 'mic'">
 							<Button id="rec_btn" :aria-disabled="recState == 'processing' || stepBusy ? 'true' : undefined" @click="toggleRecording">{{ recLabel }}</Button>
@@ -2130,7 +2524,7 @@ onUnmounted(() => {
 							<label for="line_voice">Voice</label>
 							<select id="line_voice" v-model="voiceId">
 								<optgroup v-for="[lang, list] in voiceGroups" :key="lang" :label="lang">
-									<option v-for="v in list" :key="v.id" :value="v.id">{{ v.name }}{{ v.gender ? `, ${v.gender}` : "" }}{{ v.country ? `, ${v.country}` : "" }}</option>
+									<option v-for="v in list" :key="v.id" :value="v.id">{{ v.name }}{{ v.gender ? `, ${v.gender}` : "" }}{{ v.country ? `, ${v.country}` : "" }}{{ v.working === false ? ", doesn't work" : "" }}</option>
 								</optgroup>
 							</select>
 							<Button :aria-disabled="stepBusy ? 'true' : undefined" @click="listenToVoice">Listen to this voice</Button>
@@ -2184,7 +2578,7 @@ onUnmounted(() => {
 						</div>
 					</template>
 
-					<template v-if="newStepKind == 'act' && stepCharId">
+					<template v-if="newStepKind == 'act' && stepCharId && !editingActParts">
 						<div class="field">
 							<label for="act_action">Action</label>
 							<select id="act_action" v-model="actAction">
@@ -2215,7 +2609,63 @@ onUnmounted(() => {
 						</div>
 					</template>
 
-					<template v-if="newStepKind == 'interact'">
+					<template v-if="editingActParts">
+						<p class="note">Change what each character does in this step. Where they start and the way they're facing stay as they are.</p>
+						<fieldset v-for="(part, pi) in editingActParts" :key="pi">
+							<legend>{{ refName(scene, part.charRef) }}</legend>
+							<div class="field">
+								<label :for="`part_action_${pi}`">Action</label>
+								<select :id="`part_action_${pi}`" v-model="part.action">
+									<option value="__keep">No change</option>
+									<optgroup v-for="[group, list] in actionGroups(partCharId(part.charRef))" :key="group" :label="group">
+										<option v-for="a in list" :key="a.id" :value="a.id">{{ a.name }}</option>
+									</optgroup>
+								</select>
+							</div>
+							<div class="field">
+								<label :for="`part_exp_${pi}`">Expression</label>
+								<select :id="`part_exp_${pi}`" v-model="part.expression">
+									<option value="__keep">No change</option>
+									<option value="__auto">Automatic</option>
+									<option v-for="f in sortedFacials(partCharId(part.charRef))" :key="f.id" :value="f.id">{{ f.name }}</option>
+								</select>
+							</div>
+							<div class="field">
+								<label :for="`part_stays_${pi}`">Afterwards</label>
+								<select :id="`part_stays_${pi}`" v-model="part.stays">
+									<option :value="false">Go back to what they were doing</option>
+									<option :value="true">Keep doing it</option>
+								</select>
+							</div>
+							<div class="field" v-if="editingActParts.length > 1 && pi == 1">
+								<label :for="`part_end_${pi}`">Where they end up</label>
+								<select :id="`part_end_${pi}`" v-model="part.end">
+									<option value="stay">Where they are</option>
+									<option value="pos">Knocked to a position</option>
+									<option value="prop" :disabled="scene.setup.props.length == 0">Knocked into a prop{{ scene.setup.props.length == 0 ? " (place a prop first)" : "" }}</option>
+								</select>
+							</div>
+							<div class="field" v-if="editingActParts.length > 1 && pi == 1 && part.end == 'pos'">
+								<label :for="`part_endpos_${pi}`">Position</label>
+								<select :id="`part_endpos_${pi}`" v-model="part.endPos">
+									<option v-for="p in POSITIONS" :key="p.id" :value="p.id">{{ p.name }}</option>
+								</select>
+							</div>
+							<div class="field" v-if="editingActParts.length > 1 && pi == 1 && part.end == 'prop'">
+								<label :for="`part_endprop_${pi}`">Prop</label>
+								<select :id="`part_endprop_${pi}`" v-model="part.endProp">
+									<option value="" disabled>Choose one</option>
+									<option v-for="pr in scene.setup.props" :key="pr.id" :value="pr.id">{{ propName(pr.file) }}, at {{ positionName(Number(pr.x)) }}</option>
+								</select>
+							</div>
+						</fieldset>
+						<div class="field">
+							<label for="edit_act_secs">Seconds it lasts</label>
+							<input id="edit_act_secs" type="number" min="0.5" step="0.5" v-model.number="actSeconds"/>
+						</div>
+					</template>
+
+					<template v-if="newStepKind == 'interact' && editingStep == null">
 						<p v-if="otherSceneChars.length == 0" class="note">Add a second character to this scene first.</p>
 						<template v-else>
 							<div class="field" v-if="stepCharId">
@@ -2290,9 +2740,12 @@ onUnmounted(() => {
 					</div>
 
 					<p v-if="stepError" class="error" role="alert">{{ stepError }}</p>
-					<Button primary :aria-disabled="stepBusy ? 'true' : undefined" @click="addStep">
-						{{ newStepKind == 'speak' ? (stepBusy ? (lineSource == 'tts' ? "Making the recording…" : "Adding the line…") : "Add line") : newStepKind == 'move' ? "Add movement" : newStepKind == 'act' ? "Add action" : newStepKind == 'interact' ? "Add interaction" : "Add pause" }}
+					<Button primary :aria-disabled="stepBusy ? 'true' : undefined" @click="submitStep">
+						{{ editingStep != null ?
+							(stepBusy ? "Saving…" : "Save changes") :
+							newStepKind == 'speak' ? (stepBusy ? (lineSource == 'tts' ? "Making the recording…" : "Adding the line…") : "Add line") : newStepKind == 'move' ? "Add movement" : newStepKind == 'act' ? "Add action" : newStepKind == 'interact' ? "Add interaction" : "Add pause" }}
 					</Button>
+					<Button v-if="editingStep != null" @click="cancelStepEdit">Cancel changing</Button>
 				</fieldset>
 			</section>
 

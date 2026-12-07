@@ -97,12 +97,16 @@ export interface Voice {
 	languageName: string,
 	gender: string,
 	country: string,
+	/** SAPI 4 only: false when the voice can't make audio on this computer, undefined until tested */
+	working?: boolean,
 }
 
 export interface Engine {
 	id: string,
 	name: string,
 	working: boolean,
+	/** SAPI 4 only: how many voices are still being tested */
+	checking?: number,
 	voices: Voice[],
 }
 
@@ -133,8 +137,18 @@ export function getCharInfo(charId:string) {
 }
 
 let voiceCache:Promise<Engine[]> | null = null;
-export function getEngines() {
-	voiceCache ||= getJson<{ engines:Engine[] }>(`${apiServer}/api/accessible/voices`).then((r) => r.engines);
+/**
+ * the voice list. SAPI 4 voices finish being checked after the first answer,
+ * so pass refresh to get their updated status
+ */
+export function getEngines(refresh = false) {
+	if (refresh || !voiceCache) {
+		const request = getJson<{ engines:Engine[] }>(`${apiServer}/api/accessible/voices`).then((r) => r.engines);
+		voiceCache = request;
+		request.catch(() => {
+			if (voiceCache === request) voiceCache = null;
+		});
+	}
 	return voiceCache;
 }
 

@@ -6,7 +6,7 @@ SAPI 4 bridge
  as a small command line tool:
 
    sapi4bridge.exe list
-   sapi4bridge.exe speak <mode guid> <text base64> <output wav base64>
+   sapi4bridge.exe speak <mode guid> <text base64> <output wav base64> [tagged]
 
  "list" prints base64-encoded JSON; "speak" writes a wav file. both use the
  documented SAPI 4 interfaces (ITTSEnumW, ITTSCentralW and IAudioFile), so the
@@ -231,8 +231,10 @@ public static class Program
 {
 	static readonly Guid BufferNotifyIid = new Guid("E4963D40-C743-11cd-80E5-00AA003E4B50");
 	const int CHARSET_TEXT = 0;
-	// plain text: a < in the line is a character, not the start of a SAPI tag
-	const int TTSDATAFLAG_NONE = 0;
+	const uint TTSDATAFLAG_NONE = 0;
+	// the line may contain SAPI 4 tags like \spd=245\; the engine has to
+	// parse them instead of reading them out as words
+	const uint TTSDATAFLAG_TAGGED = 1;
 
 	static string J(string value)
 	{
@@ -316,7 +318,7 @@ public static class Program
 		return 0;
 	}
 
-	static int Speak(Guid mode, string text, string file)
+	static int Speak(Guid mode, string text, string file, bool tagged)
 	{
 		var enumerator = (ITTSEnumW)(object)new TTSEnumerator();
 		var audio = (IAudioFile)(object)new AudioDestFile();
@@ -348,7 +350,7 @@ public static class Program
 			data.dwSize = (uint)((text.Length + 1) * 2);
 
 			central.AudioReset();
-			hr = central.TextData(CHARSET_TEXT, TTSDATAFLAG_NONE, data, IntPtr.Zero, BufferNotifyIid);
+			hr = central.TextData(CHARSET_TEXT, tagged ? TTSDATAFLAG_TAGGED : TTSDATAFLAG_NONE, data, IntPtr.Zero, BufferNotifyIid);
 			if (hr != 0) throw new Exception("the voice could not say the text (0x" + hr.ToString("x8") + ")");
 
 			// the engine does its work from window messages, so they have to be
@@ -406,11 +408,11 @@ public static class Program
 		try
 		{
 			if (args.Length == 1 && args[0] == "list") return List();
-			if (args.Length == 4 && args[0] == "speak")
+			if ((args.Length == 4 || (args.Length == 5 && args[4] == "tagged")) && args[0] == "speak")
 			{
 				string text = Encoding.UTF8.GetString(Convert.FromBase64String(args[2]));
 				string file = Encoding.UTF8.GetString(Convert.FromBase64String(args[3]));
-				return Speak(new Guid(args[1]), text, file);
+				return Speak(new Guid(args[1]), text, file, args.Length == 5);
 			}
 			return Fail("unknown command");
 		}

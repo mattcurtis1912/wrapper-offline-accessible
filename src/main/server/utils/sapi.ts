@@ -3,8 +3,8 @@ microsoft speech voices installed on this computer
  SAPI 5 is reached through PowerShell and System.Speech. SAPI 4 is 32-bit COM
  only, so it's reached through a tiny 32-bit program compiled on first use
  (see sapi4Bridge.ts). both are optional: a machine without them simply gets
- no SAPI engines in the voice list, and a SAPI 4 setup that can't make audio
- isn't offered at all
+ no SAPI engines in the voice list. SAPI 4 voices are checked in the
+ background, so a broken voice is marked instead of hiding the whole engine
 */
 import { execFile } from "child_process";
 import crypto from "crypto";
@@ -14,6 +14,7 @@ import path from "path";
 import { Readable } from "stream";
 import fileUtil from "./fileUtil";
 import sapi4Source from "./sapi4Bridge";
+import { escapeSapi4Backslashes, hasSapi4Tags, sapi5Markup } from "./sapiTags";
 
 export interface SapiVoice {
 	/** sapi5:<voice name> or sapi4:<mode guid> */
@@ -24,6 +25,8 @@ export interface SapiVoice {
 	gender: "" | "male" | "female",
 	country: string,
 	engine: "sapi5" | "sapi4",
+	/** SAPI 4 only: false when a test found that it can't make audio, undefined until it's checked */
+	working?: boolean,
 }
 
 export interface SapiCatalog {
@@ -92,7 +95,9 @@ function execFileText(exe:string, args:string[], timeout:number): Promise<string
 			encoding: "utf8",
 		}, (err, stdout, stderr) => {
 			if (err) {
-				const message = String(stderr || err.message || "").trim();
+				// the .NET compiler writes its errors to stdout, so include that
+				// when there's nothing on stderr (eg. an unbuilt SAPI 4 bridge)
+				const message = String(stderr || "").trim() || String(stdout || "").trim() || err.message || "";
 				return reject(new Error(`${path.basename(exe)} failed: ${message || "it didn't answer"}`));
 			}
 			resolve(String(stdout));
@@ -151,18 +156,24 @@ async function listSapi5(): Promise<SapiVoice[]> {
 		a.languageName.localeCompare(b.languageName) || a.name.localeCompare(b.name));
 }
 
-function sapi5Script(voice:string, text:string, out:string): string {
+function sapi5Script(voice:string, text:string, out:string, lang:string): string {
+	// SAPI 4 tags (\spd=245\ and so on) are spoken as words by SAPI 5, so they're
+	// turned into the SSML it understands. ordinary text is spoken as it is
+	const markup = sapi5Markup(text, lang);
+	const speak = markup === null ? "$synth.Speak($text)" : "$synth.SpeakSsml($text)";
+	// the markup is what gets spoken when there is some; otherwise the text
+	const spoken = markup ?? text;
 	return `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $name = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(voice)}'))
-$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(text)}'))
+$text = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(spoken)}'))
 $out = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${base64(out)}'))
 $synth = New-Object System.Speech.Synthesis.SpeechSynthesizer
 try {
 	$synth.SelectVoice($name)
 	$synth.SetOutputToWaveFile($out)
-	$synth.Speak($text)
+	${speak}
 } finally {
 	$synth.Dispose()
 }
@@ -178,9 +189,9 @@ async function wavToMp3(wav:Buffer): Promise<Buffer> {
 	return Buffer.concat(chunks);
 }
 
-async function synthesizeSapi5(voice:string, text:string): Promise<Buffer> {
+async function synthesizeSapi5(voice:string, text:string, lang = "en-US"): Promise<Buffer> {
 	const wav = tempFile(".wav");
-	const script = sapi5Script(voice, text, wav);
+	const script = sapi5Script(voice, text, wav, lang);
 	try {
 		let lastError:unknown = null;
 		for (const exe of powerShellPaths) {
@@ -282,37 +293,67 @@ async function selfTestSapi4(exe:string, guid:string): Promise<void> {
 	}
 }
 
+let sapi4Probe: Promise<void> | null = null;
+
+/**
+ * checks the voices one at a time, in the background. a voice list must never
+ * wait for a slow or broken voice, and one broken voice must never hide the
+ * engine: it's marked as not working, and the other voices stay usable
+ */
+function probeSapi4Voices(exe:string, voices:SapiVoice[]): Promise<void> {
+	if (!sapi4Probe) {
+		sapi4Probe = (async () => {
+			for (const voice of voices) {
+				if (voice.working !== undefined) continue;
+				try {
+					await selfTestSapi4(exe, voice.id.slice("sapi4:".length));
+					voice.working = true;
+				} catch (e) {
+					voice.working = false;
+					console.warn(`SAPI 4 voice ${voice.name} couldn't make audio:`, errorMessage(e));
+				}
+			}
+		})();
+		sapi4Probe.then(() => { sapi4Probe = null; }, () => { sapi4Probe = null; });
+	}
+	return sapi4Probe;
+}
+
 async function listSapi4(): Promise<SapiVoice[]> {
 	if (!(await sapi4Registered())) return [];
 	const exe = await getSapi4Bridge();
 	if (!exe) return [];
 	const voices = await listSapi4Bridge(exe);
 	if (!voices.length) return [];
-	// only offer SAPI 4 if the bridge can actually make audio with it; one
-	// broken voice shouldn't hide the working ones, so keep trying until a
-	// voice answers or the check has taken long enough
-	const deadline = Date.now() + 30000;
-	for (const voice of voices) {
-		try {
-			await selfTestSapi4(exe, voice.id.slice("sapi4:".length));
-			return voices;
-		} catch (e) {
-			console.warn(`SAPI 4 voice ${voice.name} couldn't make audio:`, errorMessage(e));
-		}
-		if (Date.now() > deadline) break;
-	}
-	console.warn("SAPI 4 voices were found, but none of them could make audio, so SAPI 4 isn't offered.");
-	return [];
+	// start the per-voice checks once this answer has gone out, so the first
+	// voice list is never held up by them
+	const timer = setTimeout(() => {
+		probeSapi4Voices(exe, voices).catch(() => {});
+	}, 0);
+	if (typeof timer.unref == "function") timer.unref();
+	return voices;
 }
 
-async function synthesizeSapi4(guid:string, text:string): Promise<Buffer> {
+async function synthesizeSapi4(voice:SapiVoice, text:string): Promise<Buffer> {
 	const exe = await getSapi4Bridge();
 	if (!exe) throw new Error("SAPI 4 isn't available on this computer.");
 	const wav = tempFile(".wav");
 	try {
-		await execFileText(exe, ["speak", guid, base64(text), base64(wav)], 120000);
+		// only parse tags when there are some: plain text with a backslash is
+		// otherwise read as a tag and loses part of the line. when there are
+		// tags, any other backslashes (a path, say) are escaped so they're read
+		const tagged = hasSapi4Tags(text);
+		const spoken = tagged ? escapeSapi4Backslashes(text) : text;
+		await execFileText(exe, [
+			"speak",
+			voice.id.slice("sapi4:".length),
+			base64(spoken),
+			base64(wav),
+			...(tagged ? ["tagged"] : []),
+		], 120000);
 		const data = await fs.promises.readFile(wav);
 		if (data.length <= 44) throw new Error("The voice made no sound.");
+		voice.working = true;
 		return await wavToMp3(data);
 	} finally {
 		removeQuiet(wav);
@@ -367,18 +408,22 @@ export async function synthesizeSapiVoice(id:string, text:string): Promise<Buffe
 	if (/^sapi5:/i.test(id)) {
 		const name = id.slice("sapi5:".length);
 		const voices = await getSapiVoices();
-		if (!voices.sapi5.some((v) => v.name == name)) {
+		const voice = voices.sapi5.find((v) => v.name == name);
+		if (!voice) {
 			throw new Error("That SAPI 5 voice isn't installed any more. Pick another voice.");
 		}
-		return synthesizeSapi5(name, text);
+		return synthesizeSapi5(name, text, voice.language || "en-US");
 	}
 	if (/^sapi4:/i.test(id)) {
 		const voices = await getSapiVoices();
-		const guid = id.slice("sapi4:".length);
-		if (!voices.sapi4.some((v) => v.id == id.toLowerCase())) {
+		const voice = voices.sapi4.find((v) => v.id == id.toLowerCase());
+		if (!voice) {
 			throw new Error("That SAPI 4 voice isn't installed any more. Pick another voice.");
 		}
-		return synthesizeSapi4(guid, text);
+		if (voice.working === false) {
+			throw new Error(`The SAPI 4 voice ${voice.name} couldn't make audio on this computer. Pick another voice.`);
+		}
+		return synthesizeSapi4(voice, text);
 	}
 	throw new Error("That voice isn't supported.");
 }
