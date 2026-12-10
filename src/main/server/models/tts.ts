@@ -4,6 +4,7 @@ import { Readable } from "stream";
 import voiceList from "../data/voices.json";
 import fileUtil from "../utils/fileUtil";
 import { isSapiVoice, synthesizeSapiVoice } from "../utils/sapi";
+import { isRc8650Voice, synthesizeRc8650Voice } from "../utils/rc8650";
 
 /**
  * uses tts demos to generate tts
@@ -21,6 +22,15 @@ export default function processVoice(
 		if (isSapiVoice(voiceName)) {
 			try {
 				return resolve(await synthesizeSapiVoice(voiceName, text));
+			} catch (e) {
+				return rej(e);
+			}
+		}
+
+		// the emulated RC8650 speech chip (librc8650, with the user's own firmware)
+		if (isRc8650Voice(voiceName)) {
+			try {
+				return resolve(await synthesizeRc8650Voice(voiceName, text));
 			} catch (e) {
 				return rej(e);
 			}

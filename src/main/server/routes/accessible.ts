@@ -18,6 +18,7 @@ import sharp from "sharp";
 import { canPreview, isBrokenSound, playableSound } from "../utils/swfSound";
 import { CatalogBackground, mergeBackgrounds } from "../utils/backgrounds";
 import { getSapiVoices } from "../utils/sapi";
+import { addRc8650Firmware, getRc8650Voices } from "../utils/rc8650";
 import voiceInfo from "../data/voices.json";
 import familyParts from "../data/cc_parts/family.json";
 import cc2Parts from "../data/cc_parts/cc2.json";
@@ -332,12 +333,48 @@ group.route("GET", "/api/accessible/voices", async (req, res) => {
 			})),
 		});
 	}
+	// the emulated RC8650 speech chip. it's listed even before its firmware has
+	// been added, so the editor can offer to add it
+	const rc = await getRc8650Voices();
+	if (rc.available) {
+		list.push({
+			id: "rc8650",
+			name: `${rc.chip} DoubleTalk`,
+			working: true,
+			needsFirmware: rc.voices.length == 0,
+			firmwareError: rc.error,
+			voices: rc.voices.map((v) => ({
+				id: v.id,
+				name: v.name,
+				language: "en-US",
+				languageName: "English",
+				gender: "",
+				country: "",
+			})),
+		});
+	}
 	list.sort((a, b) => a.name.localeCompare(b.name));
 	for (const e of list) {
 		e.voices.sort((a:any, b:any) =>
 			a.languageName.localeCompare(b.languageName) || a.name.localeCompare(b.name));
 	}
 	res.json({ engines: list });
+});
+
+/*
+adds the user's own RC8650 firmware image (RC Systems' code can't be shipped)
+*/
+group.route("POST", "/api/accessible/rc8650/firmware", async (req, res) => {
+	const file = req.files?.firmware;
+	if (!file) {
+		return res.status(400).json({ msg: "Choose a firmware file first." });
+	}
+	try {
+		const rc = await addRc8650Firmware(file.filepath, file.originalFilename || "");
+		res.json({ chip: rc.chip, version: rc.version, voices: rc.voices.length });
+	} catch (e) {
+		res.status(400).json({ msg: e instanceof Error ? e.message : String(e) });
+	}
 });
 
 /*

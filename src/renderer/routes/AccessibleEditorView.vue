@@ -140,6 +140,7 @@ import {
 	type ThemeBackground,
 	type ThemeCatalog,
 	type ThemeProp,
+	addRc8650Firmware,
 	uploadProp,
 	getCharInfo,
 	getEngines,
@@ -881,14 +882,51 @@ watch(engineId, (id) => {
 	}
 	if (e && !e.working) {
 		announce(`${e.name} voices don't work in this version of Wrapper: Offline yet`, true);
+	} else if (e?.needsFirmware) {
+		announce(`${e.name} needs its firmware file before it can speak. You can add it below.`);
 	}
 });
+
+/* ---------- RC8650 firmware ---------- */
+
+const firmwareInput = ref<HTMLInputElement | null>(null);
+const firmwareBusy = ref(false);
+
+async function addFirmware() {
+	if (firmwareBusy.value) return;
+	const file = firmwareInput.value?.files?.[0];
+	if (!file) {
+		announce("Choose the firmware file first", true);
+		return;
+	}
+	firmwareBusy.value = true;
+	stepError.value = "";
+	announce(`Adding ${file.name}`);
+	try {
+		const info = await addRc8650Firmware(file);
+		applyEngines(await getEngines(true));
+		const e = engines.value.find((e) => e.id == "rc8650");
+		if (e) {
+			engineId.value = e.id;
+			voiceId.value = firstUsableVoice(e.voices)?.id ?? "";
+		}
+		announce(`Firmware added: ${info.chip} version ${info.version}, ${info.voices} voices. ${voiceId.value ? voiceName(voiceId.value) : "The first voice"} is chosen.`);
+	} catch (e) {
+		stepError.value = (e as Error).message;
+		announce(stepError.value, true);
+	} finally {
+		firmwareBusy.value = false;
+	}
+}
 watch(voiceId, (id) => {
 	try { localStorage.setItem("a11yEditorVoice", id); } catch (e) {}
 });
 
 /** why the chosen voice can't be used, if it's known not to work */
 function unusableVoiceError(): string {
+	if (engine.value?.needsFirmware) {
+		return `${engine.value.name} needs its firmware file first. Add it, or choose another voice engine.`;
+	}
 	const v = engine.value?.voices.find((v) => v.id == voiceId.value);
 	return v?.working === false ?
 		`${v.name} can't make audio on this computer. Choose another voice.` : "";
@@ -2517,10 +2555,21 @@ onUnmounted(() => {
 						<div class="field" v-if="lineSource == 'tts'">
 							<label for="line_engine">Voice engine</label>
 							<select id="line_engine" v-model="engineId">
-								<option v-for="e in engines" :key="e.id" :value="e.id">{{ e.name }} ({{ e.voices.length }} voices){{ e.working ? "" : ", doesn't work yet" }}</option>
+								<option v-for="e in engines" :key="e.id" :value="e.id">{{ e.name }} ({{ e.needsFirmware ? "needs its firmware file" : `${e.voices.length} voices` }}){{ e.working ? "" : ", doesn't work yet" }}</option>
 							</select>
 						</div>
-						<div class="field" v-if="lineSource == 'tts'">
+						<div class="field" v-if="lineSource == 'tts' && engine?.needsFirmware">
+							<p class="note">
+								The {{ engine.name }} voices come from the speech chip's own firmware, which belongs to RC Systems and can't be included.
+								If you have the firmware file (it ends in .srec or .srec.gz), add it here.
+								If you already use the RC8650 add-on for NVDA, its firmware is found on its own.
+							</p>
+							<p v-if="engine.firmwareError" class="note">The firmware that was found couldn't be used: {{ engine.firmwareError }}</p>
+							<label for="rc8650_firmware">RC8650 or RC8660 firmware file</label>
+							<input id="rc8650_firmware" ref="firmwareInput" type="file" accept=".srec,.gz"/>
+							<Button :aria-disabled="firmwareBusy ? 'true' : undefined" @click="addFirmware">{{ firmwareBusy ? "Adding firmware…" : "Add firmware" }}</Button>
+						</div>
+						<div class="field" v-if="lineSource == 'tts' && !engine?.needsFirmware">
 							<label for="line_voice">Voice</label>
 							<select id="line_voice" v-model="voiceId">
 								<optgroup v-for="[lang, list] in voiceGroups" :key="lang" :label="lang">

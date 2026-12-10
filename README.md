@@ -51,6 +51,21 @@ pick **Edit in the accessible editor** on any video in your list.
 - Each change is spoken back to you, for example "Step 3 added: Bob says: Hello".
 - **Ctrl+S** saves.
 
+### Voices on your own computer
+Besides the online voices, the accessible editor can use:
+- **SAPI 5 and SAPI 4 voices** installed in Windows. SAPI 4 control tags (like
+  `\pau=1000\`) and SAPI 5 SSML tags in a line change the voice instead of
+  being read out.
+- **The DoubleTalk RC8650 speech chip**, emulated by
+  [librc8650](https://github.com/guilevi/librc8650): Perfect Paul, Vader,
+  Big Bob, Precise Pete, Ricochet Randy, Biff, Skip and Robo Robert. The chip's
+  firmware belongs to RC Systems and **is not included**. If you have your own
+  firmware file (`.srec` or `.srec.gz`), choose **RC8650 DoubleTalk** as the
+  voice engine and add the file there. If you already use the RC8650 add-on for
+  NVDA, its firmware is found automatically. RC8660 firmware works too. Needs
+  64-bit Windows with the .NET Framework 4, which Windows 10 and 11 already
+  have.
+
 ### Accessible character creator
 Open it from **New > Create a character (accessible creator)**. Choose the
 name, style, body type, every part and every colour from labelled lists.
@@ -101,6 +116,8 @@ Notes on the movie file format the accessible editor writes are in
 Most of this project is free/libre software[1] under the MIT license. You have the freedom to run, change, and share this as much as you want.
 FFmpeg is under the GNU GPLv2 license, which grants similar rights, but has some differences from MIT. Flash Player (`resources/plugins`) and GoAnimate's original assets (`resources/static`) are proprietary and do not grant you these rights, but if they did, this project wouldn't need to exist.
 
+The RC8650 library (`resources/rc8650/rc8650_64.dll`, [librc8650](https://github.com/guilevi/librc8650) 0.4.0 by guilevi) is under the GNU GPL version 3 or later. It runs only inside a separate helper program and is never loaded into the app itself. Its license and where to get its source are in `resources/rc8650/`. The RC8650 firmware is RC Systems' copyrighted code and is not part of this project.
+
 ## Credits
 All of the original program is the work of the
 [Wrapper: Offline](https://github.com/wrapper-offline/wrapper-offline) team.
@@ -113,6 +130,7 @@ Name | Contribution
 [Vyond](https://vyond.com) | Creators of the themes we love
 [VisualPlugin](https://github.com/Windows81) | GoAnimate Wrapper, character dump
 [It'sJay](https://github.com/PoleyMagik) | Asset store archive, client modifications
+[guilevi](https://github.com/guilevi) | librc8650, the RC8650 speech chip emulation
 
 No members of the original GoAnimate Wrapper team are officially working on Offline, even if they have contributed. Some members of the original team have asked to not be given credit, and they have been removed.
 

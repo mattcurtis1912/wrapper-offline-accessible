@@ -5,6 +5,7 @@ import tempfile from "tempfile";
 import mp3Duration from "mp3-duration";
 import processVoice from "../models/tts";
 import { sapiVoiceLabel } from "../utils/sapi";
+import { rc8650VoiceLabel } from "../utils/rc8650";
 import info from "../data/voices.json";
 import { Readable } from "stream";
 
@@ -55,7 +56,7 @@ group.route("POST", "/goapi/convertTextToSoundAsset/", async (req, res) => {
 		writeStream.on("close", async () => {
 			const duration = await mp3Duration(filepath) * 1e3;
 			// voices.json has the online voices; SAPI voices come from this computer
-			const desc = voices[voice]?.desc ?? await sapiVoiceLabel(voice) ?? voice;
+			const desc = voices[voice]?.desc ?? await sapiVoiceLabel(voice) ?? await rc8650VoiceLabel(voice) ?? voice;
 			const meta:Partial<Asset> = {
 				duration,
 				type: "sound",

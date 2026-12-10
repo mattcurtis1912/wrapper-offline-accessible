@@ -107,7 +107,26 @@ export interface Engine {
 	working: boolean,
 	/** SAPI 4 only: how many voices are still being tested */
 	checking?: number,
+	/** RC8650 only: true until the user adds the chip's firmware file */
+	needsFirmware?: boolean,
+	/** RC8650 only: why the firmware that was found couldn't be used */
+	firmwareError?: string,
 	voices: Voice[],
+}
+
+/**
+ * adds the user's RC8650 firmware image (.srec or .srec.gz)
+ * @returns what the firmware turned out to be, eg. "RC8650 2.60, 8 voices"
+ */
+export async function addRc8650Firmware(file:File): Promise<{ chip:string, version:string, voices:number }> {
+	const body = new FormData();
+	body.append("firmware", file);
+	const res = await fetch(`${apiServer}/api/accessible/rc8650/firmware`, { method: "POST", body });
+	const json = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(json.msg || "The firmware couldn't be added.");
+	}
+	return json;
 }
 
 async function getJson<T>(url:string): Promise<T> {
